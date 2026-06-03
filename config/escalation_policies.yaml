@@ -1,0 +1,33 @@
+escalation_policies:
+  default:
+    name: "Default Escalation"
+    levels:
+      - level: 1
+        delay_minutes: 5
+        targets: ["on-call-team"]
+      - level: 2
+        delay_minutes: 15
+        targets: ["team-lead"]
+      - level: 3
+        delay_minutes: 30
+        targets: ["engineering-manager"]
+
+  critical:
+    name: "Critical Incident Escalation"
+    levels:
+      - level: 1
+        delay_minutes: 1
+        targets: ["on-call-engineer"]
+      - level: 2
+        delay_minutes: 5
+        targets: ["senior-engineer"]
+      - level: 3
+        delay_minutes: 10
+        targets: ["director"]
+
+  informational:
+    name: "Informational Alert Escalation"
+    levels:
+      - level: 1
+        delay_minutes: 60
+        targets: ["monitoring-team"]

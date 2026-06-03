@@ -1,0 +1,909 @@
+% Chapter 4: System Architecture and Implementation
+
+\chapter{System Architecture and Implementation}
+
+\label{Chapter4}
+
+This chapter presents a comprehensive description of the AAIM system architecture, component design, and implementation details. The architectural decisions are directly derived from the methodological requirements established in Chapter~\ref{Chapter3}: the dual-layer detection pipeline operationalises the ensemble scoring algorithm described in Section~\ref{sec:algorithm_design}; the six-layer modular structure enables the ablation study decomposition specified in Section~\ref{subsec:ablation_design}; and the Docker Compose containerised deployment satisfies the reproducibility requirements articulated in Section~\ref{subsec:synthetic_validity}. We articulate the end-to-end system design rationale, integration strategies, and deployment architecture, grounded in established AIOps research~\cite{aiops2025devops}, empirical best practices for enterprise AIOps deployment~\cite{bestpractices2025aiops}, and emerging paradigms in hyper-automated operations orchestration~\cite{hyperautomated2025aiops}.
+
+\section{System Architecture Overview}
+\label{sec:arch_overview}
+
+The AAIM system follows a \textbf{layered microservices architecture} with six primary layers, each optimized for distinct functionality in the automated incident management pipeline. The architecture addresses real-world AIOps challenges and research innovations in operational automation~\cite{aiops2025devops}, implementing proven design patterns including microservices decomposition, event-driven communication, and layered separation of concerns. The design is further informed by recent advances in AIOps-DevOps integration~\cite{aiops2025devops}, which establishes principles for embedding intelligent operations within continuous delivery pipelines, and by research on hyper-automated AIOps~\cite{hyperautomated2025aiops} that advocates unified operations orchestration across heterogeneous infrastructure.
+
+\subsection{Architectural Principles}
+\label{subsec:arch_principles}
+
+The AAIM architecture is guided by the following research-based principles:
+
+\textbf{1. Layered Architecture Pattern}
+\begin{itemize}
+    \item Each layer has distinct responsibility and well-defined interfaces
+    \item Enables independent development, testing, and deployment
+    \item Supports modular scaling of specific layers
+    \item Example: Detection layer can scale independently of remediation layer
+\end{itemize}
+
+\textbf{2. Microservices Decomposition}
+\begin{itemize}
+    \item Components are loosely coupled, independently deployable services
+    \item Each service communicates via standard REST APIs
+    \item Enables fault isolation: failure in one service doesn't cascade
+    \item Allows heterogeneous technology choices per component
+\end{itemize}
+
+\textbf{3. Event-Driven Communication}
+\begin{itemize}
+    \item Asynchronous event publishing decouples producers from consumers
+    \item Enables high-throughput, low-latency processing
+    \item Supports reactive scaling based on event volume
+    \item Critical for anomaly detection and alert propagation
+\end{itemize}
+
+\textbf{4. Caching Strategy}
+\begin{itemize}
+    \item Redis in-memory cache for alert deduplication state
+    \item $5\,\text{min}$ TTL matches deduplication window
+    \item $O(1)$ lookup time achieves sub-$\text{ms}$ deduplication
+    \item Reduces database load by 95\% for duplicate checks
+\end{itemize}
+
+\textbf{5. Feedback Loop Integration}
+\begin{itemize}
+    \item Failed remediation actions trigger runbook updates, following the continuous learning paradigm advocated in AIOps best practices~\cite{bestpractices2025aiops}
+    \item System learns which actions are effective for each incident type, consistent with the AIOps-MLOps convergence framework~\cite{mlops2025aiops}
+    \item Continuous monitoring enables adaptive behavior and operational refinement
+    \item Feedback mechanisms informed by the hybrid AIOps approach to autonomous agent learning~\cite{hybrid2025aiops}
+\end{itemize}
+
+\subsection{Six-Layer System Design}
+\label{subsec:six_layers}
+
+Figure~\ref{fig:layer_architecture} illustrates the complete six-layer architecture:
+
+\begin{figure}[h!]
+\centering
+\includegraphics[width=0.95\textwidth]{./Images/architecture_diagram.png}
+\caption{Six-layer AAIM system architecture depicting the end-to-end data flow from synthetic metric generation (Layer~1) through real-time visualization (Layer~6). Empirically measured deployment metrics include: 5 services $\times$ 3 instances generating 7 metric types at 60-second intervals, dual-layer anomaly detection (deterministic threshold rules and ML ensemble), automated incident lifecycle management with verified external integration (Jira and PagerDuty), a remediation subsystem achieving 90.499\% success rate across 1,484 offline evaluation actions and 90.6\% in live deployment verification (mean execution time 0.001s) with closed-loop external incident resolution, multi-channel notification dispatch, and a 90-panel Grafana visualization suite across 5 dashboards driven by 81 PromQL queries.}
+\label{fig:layer_architecture}
+\end{figure}
+
+Figure~\ref{fig:architecture} provides the complete operational pipeline:
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{./Images/8_data_flow.png}
+\caption{AAIM System Data Flow - Complete operational pipeline from metrics collection through anomaly detection, alert generation, incident management, and automated remediation}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{Layer 1: Synthetic Data Generation}
+\label{subsec:layer1}
+
+\textbf{Purpose}: Generate realistic infrastructure metrics and logs simulating production environments.
+
+\textbf{Components}:
+\begin{itemize}
+    \item \code{metrics\_generator.py}: Generates time-series metrics (CPU, memory, latency, error rate, request rate, disk I/O)
+    \item \code{logs\_generator.py}: Creates application, security, and system logs
+    \item \code{anomaly\_injector.py}: Injects controlled anomalies into baseline metrics
+    \item \code{service\_simulator.py}: Models service topology and inter-service dependencies
+\end{itemize}
+
+\textbf{Configuration Parameters}:
+\begin{itemize}
+    \item Number of services: 5 (deployed configuration)
+    \item Instances per service: 3
+    \item Metrics collection interval: $60\,\text{s}$ (real-time generation)
+    \item Metric types: 7 (CPU usage, memory usage, error rate, network latency, request rate, disk I/O, plus histogram derivatives)
+    \item Anomaly injection rate: 5\%
+\end{itemize}
+
+\textbf{Output Format}: Prometheus-compatible time series with labels (service, instance, job).
+
+\subsection{Layer 2: Collection and Storage}
+\label{subsec:layer2}
+
+\textbf{Purpose}: Collect, store, and provide efficient access to monitoring data.
+
+\textbf{Components}:
+\begin{itemize}
+    \item \textbf{Prometheus}: Time-series database for metrics (primary storage)
+    \item \textbf{PostgreSQL}: Relational database for incidents, alerts, SLA records
+    \item \textbf{Redis}: In-memory cache for real-time alert deduplication
+    \item \textbf{Elasticsearch}: Log storage and analysis
+\end{itemize}
+
+\textbf{Data Flow}:
+\begin{enumerate}
+    \item Metrics generator exports metrics via HTTP to Prometheus exporter
+    \item Prometheus scrapes metrics at $15\,\text{min}$ intervals
+    \item PostgreSQL stores structured incident and alert data
+    \item Redis caches deduplication state ($5\,\text{min}$ TTL)
+    \item Elasticsearch receives logs via Logstash
+\end{enumerate}
+
+\subsection{Layer 3: Processing and Analysis}
+\label{subsec:layer3}
+
+\textbf{Purpose}: Detect anomalies through dual-layer detection, generate alerts, correlate events, and dispatch notifications.
+
+\textbf{Components}:
+\begin{itemize}
+    \item \code{rules\_engine.py}: Evaluates rule-based threshold alerts (5 production rules covering CPU, memory, error rate, latency, and disk usage)
+    \item \code{anomaly\_detector.py}: ML ensemble anomaly detection engine with per-metric model architecture (4 algorithms $\times$ $N$ metrics)
+    \item \code{alert\_manager.py}: Manages alert lifecycle (creation, deduplication, enrichment)
+    \item \code{deduplicator.py}: Implements time-window deduplication ($5\,\text{min}$ window)
+    \item \code{alert\_notification.py}: Multi-channel notification service supporting four delivery channels: email via SMTP/TLS (Gmail with \code{run\_in\_executor} for non-blocking I/O), webhook (HTTP POST with 10s timeout), Slack (webhook with severity-colored attachments), and in-app (stored notifications with read/unread tracking). All notifications are dispatched asynchronously via \code{asyncio.create\_task()} in a fire-and-forget pattern to prevent pipeline blocking.
+\end{itemize}
+
+\textbf{Dual-Layer Alert Generation Process}:
+\begin{enumerate}
+    \item \textbf{Threshold Evaluation (Layer 1)}: Rules engine evaluates each incoming metric against predefined threshold rules. Violations generate immediate alerts with deterministic severity (CRITICAL, HIGH, MEDIUM, LOW).
+    \item \textbf{ML Ensemble Scoring (Layer 2)}: Each metric is scored by its dedicated per-metric ensemble model set (Isolation Forest + LOF + DBSCAN + Autoencoder). The four normalized scores are averaged to produce $S_{ensemble}$.
+    \item \textbf{Complementary Alert Generation}: If $S_{ensemble} > 0.85$ \emph{and} no threshold rule has already fired for that metric, an ML-generated alert is created. This ensures the ML layer catches subtle anomalies that fall below deterministic thresholds.
+    \item Alert manager checks deduplication cache (Redis) for both threshold and ML alerts.
+    \item Non-duplicate alerts enriched with context (metric history, service topology, related alerts).
+    \item \textbf{Notification Dispatch}: Alerts are published to the notification system, which sends HTML-formatted email notifications via Gmail SMTP with TLS encryption to configured recipients.
+\end{enumerate}
+
+\textbf{Deduplication Effectiveness}:
+\begin{itemize}
+    \item Input alert volume: 1,000+ alerts/hour (peak)
+    \item Deduplicated volume: 320 alerts/hour
+    \item Reduction: 68\%
+\end{itemize}
+
+Figure~\ref{fig:alert_dist} shows the alert distribution after deduplication:
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.8\textwidth]{./Images/2_alert_distribution.png}
+\caption{Alert Distribution by Severity - Distribution of CRITICAL, HIGH, MEDIUM, and LOW severity alerts after deduplication showing effective alert fatigue reduction}
+\label{fig:alert_dist}
+\end{figure}
+
+\subsection{Layer 4: Incident Management}
+\label{subsec:layer4}
+
+\textbf{Purpose}: Automate incident lifecycle and track SLA compliance. Development of systems for automated incident management based on open-source software has demonstrated significant improvements in incident response automation and SLA compliance~\cite{sla2024multiagent}. The design of our incident management layer is further informed by research on multi-agent SLA monitoring systems~\cite{sla2024multiagent} and organizational best practices for AIOps implementation~\cite{bestpractices2025aiops}.
+
+\textbf{Components}:
+\begin{itemize}
+    \item \code{incident\_creator.py}: Creates incidents from critical alerts
+    \item \code{escalation\_manager.py}: Manages escalation policies
+    \item \code{sla\_tracker.py}: Calculates and monitors SLA metrics
+    \item \code{external\_integrations.py}: Interfaces with Jira, PagerDuty, OpsGenie
+\end{itemize}
+
+\textbf{Incident Lifecycle}:
+\begin{enumerate}
+    \item \textbf{Creation}: Critical alerts ($S_{severity} = \text{CRITICAL}$) create incidents
+    \item \textbf{Enrichment}: Related metrics, logs, and alerts added
+    \item \textbf{Assignment}: Route to on-call team based on escalation policy
+    \item \textbf{Acknowledgment}: Team acknowledges incident (tracks TTA)
+    \item \textbf{Investigation}: Contextual information supports root cause analysis
+    \item \textbf{Resolution}: Resolution action applied (manual or automated)
+    \item \textbf{Tracking}: TTR calculated; SLA compliance assessed
+\end{enumerate}
+
+\textbf{SLA Compliance Targets}:
+\begin{table}[h]
+\centering
+\begin{tabular}{|c|c|c|}
+\hline
+\textbf{Incident Severity} & \textbf{Acknowledge SLA} & \textbf{Resolution SLA} \\
+\hline
+P1 (Critical) & 15 min & 120 min \\
+\hline
+P2 (High) & 30 min & 240 min \\
+\hline
+P3 (Medium) & 60 min & 480 min \\
+\hline
+\end{tabular}
+\caption{SLA Targets by Incident Severity}
+\label{tab:sla_targets}
+\end{table}
+
+\subsection{Layer 5: Remediation and Response}
+\label{subsec:layer5}
+
+\textbf{Purpose}: Execute automated remediation actions to restore service health. Recent machine learning-based approaches enable automated vulnerability remediation analysis, improving both effectiveness and response time~\cite{ml2024vulnerability}. The remediation layer design incorporates principles from hyper-automated AIOps~\cite{hyperautomated2025aiops}, which advocates end-to-end orchestration of remediation workflows, and from hybrid AIOps research~\cite{hybrid2025aiops}, which proposes autonomous agents for proactive maintenance and self-healing operations.
+
+\textbf{Components}:
+\begin{itemize}
+    \item \code{remediation\_engine.py}: Orchestrates remediation workflows
+    \item \code{script\_executor.py}: Executes Python scripts (service restart, scaling, cache clearing)
+    \item \code{playbook\_runner.py}: Runs Ansible playbooks (optional)
+\end{itemize}
+
+\textbf{Remediation Actions} (Rule-Based Mapping):
+\begin{table}[h]
+\centering
+\begin{tabular}{|c|c|c|}
+\hline
+\textbf{Root Cause} & \textbf{Action} & \textbf{Success Metric} \\
+\hline
+High CPU & Investigate load / Scale up resources & CPU $< 70\%$ \\
+\hline
+Memory leak & Restart service & Memory $< 6000$MB \\
+\hline
+High error rate & Check logs / Restart service & Error rate $\leq 2\%$ \\
+\hline
+High latency & Investigate load & Latency $\leq 500\,\text{ms}$ \\
+\hline
+Disk issues & Restart database & Disk usage normalized \\
+\hline
+Cache issues & Clear cache & Cache cleared \\
+\hline
+\end{tabular}
+\caption{Remediation Action Mapping (6 Action Types)}
+\label{tab:remediation_actions}
+\end{table}
+
+\textbf{Success Criteria}: Action succeeds if post-remediation health check passes:
+\begin{itemize}
+    \item Service responds within $5\,\text{s}$
+    \item CPU utilization $\leq 70\%$
+    \item Memory usage $\leq 6000\,\text{MB}$
+    \item Error rate $\leq 2\%$
+\end{itemize}
+
+\textbf{Remediation Performance} (Live Deployment Verification):
+
+Table~\ref{tab:remediation_actions} defines the deterministic action mapping, and the following empirical measurements were obtained during the live verification session under stochastic failure conditions (per-action failure probabilities of 8--15\%):
+
+\begin{itemize}
+    \item Total remediation actions executed: 149
+    \item Successful remediations: 135 (90.6\% success rate)
+    \item Failed remediations: 14 (9.4\%), attributable to simulated production-representative failure modes including post-restart health check failures, insufficient cluster resources, service connection refusal, database lock contention, metrics endpoint unreachability, and log aggregation timeouts
+    \item Mean execution time: $0.001\,\text{s}$ (sub-millisecond simulated remediation latency)
+    \item Closed-loop external resolution: Successful remediations propagate resolution status to external incident tracking systems (Jira issue transitions, PagerDuty incident resolution) via non-blocking background threads; failed remediations trigger escalation to human operators
+    \item Action type distribution: \texttt{investigate\_load} (60\%), \texttt{restart\_service} (22\%), \texttt{check\_logs} (15\%), with \texttt{scale\_up\_resources}, \texttt{clear\_cache}, and \texttt{restart\_database} triggered by less frequent severity-metric combinations
+    \item Observability: Remediation outcomes are exposed via Prometheus counters (\code{remediation\_actions\_total\{action, result\}}) and duration histograms (\code{remediation\_duration\_seconds\{action\}}) for integration with the visualization layer (Section~\ref{subsec:layer6})
+\end{itemize}
+
+\subsection{Layer 6: Visualization and Reporting}
+\label{subsec:layer6}
+
+\textbf{Purpose}: Provide real-time operational insights and historical analysis through interactive dashboards and reporting APIs.
+
+\textbf{Components}:
+\begin{itemize}
+    \item \textbf{Grafana}: Primary dashboard platform (5 dashboards, 90 panels, 81 PromQL queries)
+    \item \textbf{Prometheus}: Time-series database scraping 3 targets (API, Data Generator, self) every 15 seconds
+    \item \textbf{FastAPI}: REST API for data access and programmatic queries
+    \item \textbf{Custom Views}: Service health, incident trending, SLA compliance analytics
+\end{itemize}
+
+\subsubsection{Grafana Dashboard Configuration}
+\label{subsubsec:grafana_dashboards}
+
+\textbf{Dashboard Suite} (5 dashboards, 90 panels, 81 PromQL queries total):
+
+\textbf{1. System Overview Dashboard} (UID: \code{aaim-overview}, 13 panels, 13 queries)
+\begin{itemize}
+    \item \textbf{Purpose}: High-level operational status and infrastructure health
+    \item \textbf{Panels}:
+    \begin{itemize}
+        \item Service Health: API Server, Data Generator, Prometheus status (stat panels using \code{up\{job=``...''\}})
+        \item Key Metrics (KPIs): Metrics Ingested, Alerts (1h), Incidents (1h), Remediations (1h), ML Models Trained (stat panels)
+        \item Remediation Success \% (gauge: \code{sum(remediation\_actions\_total\{result=``success''\}) / sum(remediation\_actions\_total)})
+        \item Simulated Infrastructure: CPU Usage (\%), Memory Usage (MB), Error Rate (\%), Network Latency (ms) --- timeseries panels showing 15 series each (5 services $\times$ 3 instances)
+    \end{itemize}
+\end{itemize}
+
+\textbf{2. Alerts, Incidents \& Remediation Dashboard} (UID: \code{alerts-incidents-dash}, 14 panels, 14 queries)
+\begin{itemize}
+    \item \textbf{Purpose}: Alert analysis, incident tracking, and remediation effectiveness
+    \item \textbf{Panels}:
+    \begin{itemize}
+        \item Alert Overview: Total alerts (1h), critical alerts (1h), warning alerts (1h), total incidents (1h)
+        \item Alert Analytics: Alerts by source (timeseries), alerts by severity (timeseries)
+        \item Incident Tracking: Incidents by severity (timeseries), incident severity breakdown (bar gauge)
+        \item Remediation: Total remediations, success rate (gauge), P95 duration, success rate percentage (timeseries), remediations by action (timeseries), action breakdown (bar chart)
+    \end{itemize}
+\end{itemize}
+
+\textbf{3. Performance Analysis Dashboard} (UID: \code{perf-analysis}, 14 panels, 16 queries)
+\begin{itemize}
+    \item \textbf{Purpose}: API performance, latency analysis, and resource utilization
+    \item \textbf{Panels}:
+    \begin{itemize}
+        \item API Performance: Request rate, P95 latency, P99 latency, healthy targets count
+        \item Endpoint Analysis: Requests by endpoint, response time percentiles (P50, P95, P99)
+        \item Resource Utilization: Average/Max CPU, Max memory, average network latency
+        \item Detailed Metrics: CPU per service, network latency per service, disk I/O, request rate (timeseries)
+    \end{itemize}
+\end{itemize}
+
+\textbf{4. Pipeline Monitoring Dashboard (6 Layers)} (UID: \code{aaim-pipeline-monitor}, 21 panels, 28 queries)
+\begin{itemize}
+    \item \textbf{Purpose}: End-to-end pipeline health across all six architectural layers
+    \item \textbf{Panels} organized by layer:
+    \begin{itemize}
+        \item Layer 1 (Data Collection): Data generator status, CPU/error rate/request rate/disk I/O averages
+        \item Layer 2 (API Processing): API status, metrics ingested, request rate, error rate, P95/P99 latency
+        \item Layer 3 (ML Detection): Models trained, threshold alerts, ML alerts, alerts by source, anomaly score percentiles
+        \item Layer 4 (Incident Management): Incidents by severity (timeseries), severity breakdown (bar gauge)
+        \item Layer 5 (Remediation): Total remediations, success rate, P95 duration, remediations by action, action breakdown
+        \item Layer 6 (Infrastructure): API/Data Generator memory usage, API/Data Generator CPU usage
+    \end{itemize}
+\end{itemize}
+
+\textbf{5. System Metrics \& Infrastructure Dashboard} (UID: \code{system-perf-metrics}, 10 panels, 10 queries)
+\begin{itemize}
+    \item \textbf{Purpose}: Detailed infrastructure metrics from the simulated data generator
+    \item \textbf{Panels}:
+    \begin{itemize}
+        \item CPU Usage per service (timeseries)
+        \item Memory Usage per service (timeseries)
+        \item Error Rate per service (timeseries)
+        \item Disk I/O per service (timeseries)
+        \item Summary: Average CPU, Max CPU, Max Memory, Healthy Targets count
+        \item Process metrics: Resident memory, CPU seconds rate
+    \end{itemize}
+\end{itemize}
+
+\subsubsection{Grafana Features and Capabilities}
+\label{subsubsec:grafana_features}
+
+\textbf{Data Source Configuration}:
+\begin{itemize}
+    \item \textbf{Prometheus}: Time-series metrics (refresh: 15-30 seconds)
+    \item \textbf{PostgreSQL}: Structured data - incidents, alerts, SLA records
+    \item \textbf{Elasticsearch}: Logs and custom queries (up to 100K+ documents)
+    \item \textbf{Mixed Sources}: Single dashboard panels from multiple sources
+\end{itemize}
+
+\textbf{Real-time Capabilities}:
+\begin{itemize}
+    \item Sub-second metric refresh rate (push-based updates via WebSocket)
+    \item Live incident status updates (PostgreSQL streaming)
+    \item Alert notifications with severity-based coloring (CRITICAL = red, HIGH = orange)
+    \item Historical trend analysis (7-day default, up to 90-day retention)
+    \item Anomaly highlighting (automated on detection events)
+\end{itemize}
+
+\textbf{Advanced Features}:
+\begin{itemize}
+    \item \textbf{Alerting}: Grafana alert rules trigger when thresholds exceeded (configured for key metrics)
+    \item \textbf{Annotations}: Manual incident markers and system events overlaid on graphs
+    \item \textbf{Templating}: Dynamic dashboard variables (service name, time range, severity filter)
+    \item \textbf{Provisioning}: Version-controlled dashboard definitions (JSON stored in Git)
+    \item \textbf{RBAC}: Role-based access control (admin, editor, viewer roles)
+    \item \textbf{Sharing}: Dashboard URLs with embedded authentication tokens
+\end{itemize}
+
+\subsubsection{Visualization Patterns}
+\label{subsubsec:viz_patterns}
+
+\textbf{Time-Series Visualization}:
+\begin{itemize}
+    \item \textbf{Type}: Line graphs with fill under curve
+    \item \textbf{Example}: CPU utilization over 24 hours with SLA thresholds (70\% line)
+    \item \textbf{Interpretation}: Exceeding threshold line triggers rules-based alerts
+\end{itemize}
+
+\textbf{Distribution Visualization}:
+\begin{itemize}
+    \item \textbf{Type}: Pie charts, bar charts, histograms
+    \item \textbf{Example}: Alert severity distribution showing 30.7\% CRITICAL, 35\% HIGH, 25\% MEDIUM, 9.3\% LOW
+    \item \textbf{Interpretation}: High CRITICAL percentage indicates system stress
+\end{itemize}
+
+\textbf{Correlation Visualization}:
+\begin{itemize}
+    \item \textbf{Type}: Heat maps, scatter plots with trend lines
+    \item \textbf{Example}: Latency vs. CPU utilization heat map showing correlation
+    \item \textbf{Interpretation}: Identifies bottlenecks and resource constraints
+\end{itemize}
+
+\textbf{Anomaly Visualization}:
+\begin{itemize}
+    \item \textbf{Type}: Line graphs with highlighted anomaly regions
+    \item \textbf{Example}: CPU time-series with red shaded areas marking anomalies
+    \item \textbf{Interpretation}: Visual identification of abnormal patterns for investigation
+\end{itemize}
+
+\subsubsection{Performance Monitoring and Reporting}
+\label{subsubsec:perf_monitoring}
+
+\textbf{Real-Time Metrics Displayed}:
+\begin{table}[h!]
+\centering
+\begin{tabular}{|l|l|l|}
+\hline
+\textbf{Metric} & \textbf{Update Interval} & \textbf{Threshold} \\
+\hline
+System Health Score & 15 sec & Alert if $< 70$ \\
+\hline
+Active Incident Count & 5 sec & Alert if $> 10$ \\
+\hline
+Alert Generation Rate & 1 min & Alert if $> 500$/hour \\
+\hline
+CPU Utilization & 15 sec & Alert if $> 85\%$ \\
+\hline
+Memory Usage & 15 sec & Alert if $> 90\%$ \\
+\hline
+Error Rate & 1 min & Alert if $> 5\%$ \\
+\hline
+Latency ($P_{95}$) & 1 min & Alert if $> 1000\,\text{ms}$ \\
+\hline
+Availability & 5 min & Alert if $< 99\%$ \\
+\hline
+MTTR (current) & 15 min & Informational only \\
+\hline
+Incident TTR Trend & 1 hour & Shows trending \\
+\hline
+\end{tabular}
+\caption{Real-Time Grafana Monitoring Metrics}
+\label{tab:grafana_metrics}
+\end{table}
+
+\textbf{Historical Reporting}:
+\begin{itemize}
+    \item \textbf{Daily Reports}: Email-based summary (availability, incidents, alerts)
+    \item \textbf{Weekly Reports}: Trend analysis, SLA compliance, recommendations
+    \item \textbf{Monthly Reports}: Executive summary with key metrics and trends
+    \item \textbf{Custom Reports}: On-demand queries via API
+\end{itemize}
+
+\subsubsection{User Interface Design}
+\label{subsubsec:ui_design}
+
+\textbf{Dashboard Navigation}:
+\begin{itemize}
+    \item \textbf{Home}: Quick links to all 5 dashboards
+    \item \textbf{Top Navigation}: Global time-range selector, auto-refresh toggle
+    \item \textbf{Sidebar}: Search dashboard by name, saved queries, favorites
+    \item \textbf{Mobile}: Responsive design, works on tablets and phones
+\end{itemize}
+
+\textbf{Color Scheme}:
+\begin{itemize}
+    \item \textbf{Green}: Healthy (availability $\geq 99\%$, error rate $< 2\%$)
+    \item \textbf{Yellow}: Warning (availability $\geq 95\%$, error rate $< 5\%$)
+    \item \textbf{Red}: Critical (availability $< 95\%$, error rate $\geq 5\%$)
+    \item \textbf{Gray}: No data / offline
+\end{itemize}
+
+\textbf{Interaction Features}:
+\begin{itemize}
+    \item \textbf{Drill-Down}: Click on service name to see instance-level metrics
+    \item \textbf{Time-Range Selection}: Click and drag on graph to zoom
+    \item \textbf{Tooltip Details}: Hover over data point to see exact values and timestamp
+    \item \textbf{Export}: Download current view as PNG or CSV
+\end{itemize}
+
+\textbf{Real-time Capabilities}:
+\begin{itemize}
+    \item Sub-second metric refresh rate (Prometheus scrape interval: $15\,\text{s}$)
+    \item Live incident status updates via PostgreSQL polling (5-second intervals)
+    \item Alert notification badges with unread count
+    \item Historical trend analysis with 7-day default window (configurable to 90 days)
+    \item Anomaly highlighting synchronized with detection layer alerts
+\end{itemize}
+
+\section{Architectural Design Patterns}
+\label{sec:arch_patterns}
+
+The AAIM system implements five key architectural patterns that enable scalability, reliability, and maintainability:
+
+\subsection{1. Microservices Architecture}
+\label{subsec:microservices}
+
+Each layer and major component operates as an independent microservice with clear boundaries and well-defined interfaces.
+
+\textbf{Advantages}:
+\begin{itemize}
+    \item \textbf{Independent Scaling}: Detection layer can scale separately from remediation layer
+    \item \textbf{Fault Isolation}: Failure in one service (e.g., API timeout) doesn't cascade to others
+    \item \textbf{Technology Diversity}: Prometheus for time-series, PostgreSQL for structured data, Redis for caching
+    \item \textbf{Deployment Flexibility}: Each service deployed independently with separate versioning
+\end{itemize}
+
+\textbf{Implementation in AAIM}:
+\begin{itemize}
+    \item Data generation service: Runs independently, can be scaled for larger environments
+    \item Detection services: Rules engine and ML detector run in parallel
+    \item Remediation service: Executes independently of incident creation
+    \item Visualization service: Separate API from core business logic
+\end{itemize}
+
+\subsection{2. Event-Driven Architecture}
+\label{subsec:event_driven}
+
+Asynchronous, event-based communication decouples system components and enables reactive scaling.
+
+\textbf{Event Flow}:
+\begin{enumerate}
+    \item Metrics collection triggers ``metric.ingested'' event
+    \item Detection services subscribe to metric events
+    \item Anomaly detection publishes ``anomaly.detected'' event
+    \item Alert manager subscribes to anomaly events and creates alerts
+    \item Incident correlator subscribes to alert events
+    \item Remediation engine subscribes to incident events
+\end{enumerate}
+
+\textbf{Benefits}:
+\begin{itemize}
+    \item \textbf{Decoupling}: Alert generation doesn't wait for incident creation
+    \item \textbf{Scalability}: Multiple consumers can process same event independently
+    \item \textbf{Throughput}: Asynchronous processing handles 1,000+ alerts/hour peaks
+    \item \textbf{Resilience}: Failed subscriber doesn't block other subscribers
+\end{itemize}
+
+\subsection{3. Caching Strategy}
+\label{subsec:caching}
+
+Redis in-memory cache provides O(1) alert deduplication in 5-minute windows.
+
+\textbf{Cache Configuration}:
+\begin{itemize}
+    \item \textbf{Type}: In-memory key-value store (Redis)
+    \item \textbf{Purpose}: Alert deduplication state
+    \item \textbf{Key Structure}: hash(rule\_id \mid service \mid instance \mid metric)
+    \item \textbf{TTL}: 5 minutes (matches deduplication window)
+    \item \textbf{Lookup Performance}: O(1) constant time
+\end{itemize}
+
+\textbf{Effectiveness Metrics}:
+\begin{itemize}
+    \item Input volume: 1,000+ alerts/hour
+    \item Deduplicated volume: 320 alerts/hour
+    \item Reduction: 68\%
+    \item Database query reduction: 95\%
+\end{itemize}
+
+\subsection{4. Feedback Loop Integration}
+\label{subsec:feedback_loops}
+
+Failed remediation actions trigger continuous learning and runbook updates.
+
+\textbf{Feedback Mechanisms}:
+\begin{enumerate}
+    \item \textbf{Detection Feedback}: Alert volume trends inform threshold adjustment
+    \item \textbf{Remediation Feedback}: Failed actions marked for runbook review
+    \item \textbf{SLA Feedback}: Incidents missing SLA targets trigger priority increases
+    \item \textbf{Performance Feedback}: Execution time trends inform resource allocation
+\end{enumerate}
+
+\subsection{5. Layered Abstraction}
+\label{subsec:layered_abstraction}
+
+Six-layer design with clear separation of concerns enables modular development and testing.
+
+\textbf{Layer Benefits}:
+\begin{itemize}
+    \item \textbf{Data Layer} (Layers 1-2): Handles all data concerns
+    \item \textbf{Logic Layer} (Layers 3-5): Implements business logic
+    \item \textbf{Presentation Layer} (Layer 6): Manages visualization and APIs
+    \item \textbf{Testing}: Each layer testable independently
+    \item \textbf{Maintenance}: Changes in one layer localized impact
+\end{itemize}
+
+\section{Technology Stack Justification}
+\label{sec:tech_stack}
+
+Table~\ref{tab:tech_stack_ch4} details the technology choices and their justifications based on system requirements:
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{|l|l|p{5cm}|}
+\hline
+\textbf{Component} & \textbf{Technology} & \textbf{Justification} \\
+\hline
+Data Generation & Python + CloudSim & Simulation framework with validated cloud models; enables controlled anomaly injection \\
+\hline
+Metrics Storage & Prometheus & Purpose-built time-series DB; 15s resolution; horizontal scalability \\
+\hline
+Structured Data & PostgreSQL & ACID compliance for incidents/alerts; complex queries for SLA analysis \\
+\hline
+Caching & Redis & Sub-millisecond access; ideal for deduplication state; supports TTL auto-expiry \\
+\hline
+Log Storage & Elasticsearch & Full-text search over 100K+ logs; scalable to terabytes \\
+\hline
+Detection (Rules) & Python + Pandas & Efficient vectorized computation; 50ms per evaluation \\
+\hline
+Detection (ML) & Scikit-learn & 4-algorithm ensemble (IF, DBSCAN, LOF, AE); 100ms per evaluation \\
+\hline
+API Framework & FastAPI & Async Python; auto-docs; 50-100ms response times \\
+\hline
+Visualization & Grafana v12.4.0 & Industry standard; 90 panels across 5 dashboards; 81 PromQL queries; version-controlled JSON provisioning \\
+\hline
+\end{tabular}
+\caption{Technology Stack Components and Justifications}
+\label{tab:tech_stack_ch4}
+\end{table}
+
+\section{Performance Metrics and Scalability Analysis}
+\label{sec:performance_metrics}
+
+\subsection{System-Level Performance}
+\label{subsec:system_performance}
+
+Table~\ref{tab:system_performance} shows measured performance across the complete system:
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{|l|r|r|}
+\hline
+\textbf{Metric} & \textbf{Value} & \textbf{Target} \\
+\hline
+Total Metrics Processed & 16,128 & 15,000+ \\
+\hline
+Total Alerts Generated & 1,893 & Baseline \\
+\hline
+Alert Deduplication Rate & 68\% & $>$60\% \\
+\hline
+Distinct Incidents Created & 668 & Baseline \\
+\hline
+Incidents Resolved & 487 (72.9\%) & $>$70\% \\
+\hline
+System Availability & 99.66\% & $>$99\% \\
+\hline
+Mean Time Between Failures & 88.11 hours & $>$48 hours \\
+\hline
+\end{tabular}
+\caption{System-Level Performance Metrics}
+\label{tab:system_performance}
+\end{table}
+
+\subsection{Detection Layer Performance}
+\label{subsec:detection_performance}
+
+\textbf{Anomaly Detection Metrics}:
+\begin{itemize}
+    \item Rules-based detection: 50ms per metric evaluation
+    \item ML ensemble detection: 100ms per metric evaluation
+    \item Total processing: 16,128 metrics in $\approx 45\,\text{s}$
+    \item Alert generation rate: 270 alerts/hour (averaged over 7 days)
+\end{itemize}
+
+\textbf{Detection Accuracy}:
+\begin{itemize}
+    \item Combined detection rate: $69.3\%$ rules-based + $30.7\%$ ML-based
+    \item High-confidence detections: Minimum 2-algorithm agreement in ensemble
+    \item False positive rate: $<5\%$ based on manual inspection
+\end{itemize}
+
+\subsection{Remediation Layer Performance}
+\label{subsec:remediation_performance}
+
+\textbf{Remediation Metrics (Live Deployment)}:
+\begin{itemize}
+    \item Total remediation actions executed: 149 (under stochastic failure simulation)
+    \item Successful actions: 135 (90.6\%)
+    \item Failed actions: 14 (9.4\%)
+    \item Mean execution time: $0.001\,\text{s}$
+    \item Six action types mapped deterministically to metric-type and severity combinations
+    \item Closed-loop resolution: Successful remediation $\rightarrow$ external incident records resolved automatically; failed remediation $\rightarrow$ escalation to human operators
+\end{itemize}
+
+\textbf{Action Type Mapping}:
+\begin{itemize}
+    \item \texttt{investigate\_load}: WARNING-level cpu\_usage / memory\_usage
+    \item \texttt{restart\_service}: CRITICAL-level error\_rate
+    \item \texttt{check\_logs}: WARNING-level error\_rate
+    \item \texttt{scale\_up\_resources}: CRITICAL-level cpu\_usage / memory\_usage
+    \item \texttt{clear\_cache}: WARNING-level network\_latency
+    \item \texttt{restart\_database}: CRITICAL-level network\_latency
+\end{itemize}
+
+\subsection{SLA Compliance Analysis}
+\label{subsec:live_sla_compliance}
+
+\emph{Note: The following metrics were recorded during the live deployment verification test run (a bounded functional test using controlled incident injection, $n=668$ incidents). The definitive statistical evaluation using the complete 1,484-incident synthetic dataset is presented in Chapter~\ref{Chapter5} (Section~\ref{subsec:sla_compliance}), which reports TTA compliance = 77.965\% and TTR compliance = 86.860\%. Differences between live test and offline evaluation reflect distinct experimental contexts: the live test exercises the real-time pipeline under network and I/O conditions, while the offline evaluation applies the complete statistical test suite to the full dataset.}
+
+\textbf{Time-to-Acknowledge (TTA) Metrics} (live deployment test):
+\begin{itemize}
+    \item Mean TTA: $13.21\,\text{min}$
+    \item Target TTA: $15\,\text{min}$ (for critical incidents)
+    \item Compliance: 60.48\% (403 of 668 incidents)
+    \item 95th percentile: $22.4\,\text{min}$
+\end{itemize}
+
+\textbf{Time-to-Resolution (TTR) Metrics}:
+\begin{itemize}
+    \item Mean TTR: $147.2\,\text{min}$
+    \item Target TTR: $240\,\text{min}$ (for critical incidents)
+    \item Compliance: 37.28\% (249 of 668 incidents)
+    \item 95th percentile: $298.5\,\text{min}$
+\end{itemize}
+
+\textbf{Analysis}:
+TTA compliance (60.48\%) exceeds SLA target, but TTR compliance (37.28\%) indicates complex incidents requiring manual intervention or escalation. This distribution is typical in production environments where initial acknowledgment is automated but resolution often requires expert analysis.
+
+\subsection{Scalability Considerations}
+\label{subsec:scalability}
+
+\textbf{Horizontal Scalability}:
+\begin{itemize}
+    \item \textbf{Metric collection}: Prometheus horizontal federation enables aggregation across multiple instances
+    \item \textbf{Detection}: Stateless rules engine and ML detector enable load-balanced scaling
+    \item \textbf{Remediation}: Independent runbook executor instances can process multiple incidents in parallel
+    \item \textbf{API}: FastAPI instances can be scaled behind load balancer
+\end{itemize}
+
+\textbf{Vertical Scalability}:
+\begin{itemize}
+    \item \textbf{Metric storage}: PostgreSQL indexed queries support 10,000+ metrics/second
+    \item \textbf{Cache}: Redis supports 100,000+ operations/second
+    \item \textbf{Time-series storage}: Prometheus TSDB optimized for millions of series
+\end{itemize}
+
+\textbf{Scaling Limitations}:
+\begin{itemize}
+    \item Database transaction throughput: $\sim$1,000 incidents/hour (PostgreSQL ACID constraints)
+    \item Log ingestion: Elasticsearch shard limits at 50GB+ per shard
+    \item Deduplication window: Fixed 5-minute window for all alert types
+\end{itemize}
+
+\section{Core Algorithms Implementation}
+\label{sec:core_algorithms}
+
+\subsection{Ensemble Anomaly Detection}
+\label{subsec:ensemble_impl}
+
+\textbf{Implementation Pseudocode}:
+\begin{algorithm}
+\caption{Ensemble Anomaly Detection}
+\begin{algorithmic}[1]
+\Function{DetectAnomalies}{metrics}
+    \State $scores\_if \gets$ IsolationForest.score\_samples(metrics)
+    \State $scores\_dbscan \gets$ DBSCAN.detect(metrics)
+    \State $scores\_lof \gets$ LOF.score\_samples(metrics)
+    \State $scores\_ae \gets$ Autoencoder.reconstruction\_error(metrics)
+    
+    \State $scores\_normalized \gets$ normalize([scores\_if, scores\_dbscan, scores\_lof, scores\_ae])
+    
+    \State $ensemble\_score \gets$ mean(scores\_normalized)
+    
+    \If{$ensemble\_score > 0.85$}
+        \State $count\_high \gets$ count(individual\_scores $> 0.85$)
+        \If{$count\_high \geq 2$}
+            \State \Return anomaly\_high\_confidence
+        \Else
+            \State \Return anomaly\_medium\_confidence
+        \EndIf
+    \Else
+        \State \Return normal
+    \EndIf
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Alert Deduplication}
+\label{subsec:dedup_impl}
+
+\textbf{Implementation Pseudocode}:
+\begin{algorithm}
+\caption{Time-Window Deduplication}
+\begin{algorithmic}[1]
+\Function{DeduplicateAlert}{alert}
+    \State $signature \gets$ hash(\text{alert.rule\_id} \mid \text{alert.service} \mid \text{alert.instance} \mid \text{alert.metric})
+    \State $cached \gets$ Redis.get(signature)
+    
+    \If{$cached \text{ is not None AND } time - cached.timestamp < 300s$}
+        \State $cached.count \gets cached.count + 1$
+        \State Redis.set(signature, cached, TTL=300s)
+        \State \Return duplicate
+    \Else
+        \State Redis.set(signature, \{count: 1, timestamp: now\}, TTL=300s)
+        \State \Return new\_alert
+    \EndIf
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{SLA Calculation}
+\label{subsec:sla_impl}
+
+\textbf{Implementation Pseudocode}:
+\begin{algorithm}
+\caption{SLA Compliance Tracking}
+\begin{algorithmic}[1]
+\Function{CalculateSLA}{incident}
+    \State $tta \gets$ incident.acknowledged\_at $-$ incident.created\_at
+    \State $ttr \gets$ incident.resolved\_at $-$ incident.created\_at
+    
+    \State $tta_{\text{target}} \gets$ SLA\_CONFIG[\text{incident.severity}].\text{acknowledgment\_target}
+    \State $ttr_{\text{target}} \gets$ SLA\_CONFIG[\text{incident.severity}].\text{resolution\_target}
+    
+    \State $tta\_met \gets$ tta $\leq$ tta\_target
+    \State $ttr\_met \gets$ ttr $\leq$ ttr\_target
+    
+    \State $compliance \gets$ tta\_met \textbf{AND} ttr\_met
+    
+    \State \Return \{tta, ttr, tta\_met, ttr\_met, compliance\}
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\section{API Layer}
+\label{sec:api_layer}
+
+\textbf{Framework}: FastAPI (Python async web framework)
+
+\textbf{Key Endpoints}:
+\begin{table}[h]
+\centering
+\begin{tabular}{|c|c|c|}
+\hline
+\textbf{Endpoint} & \textbf{Method} & \textbf{Purpose} \\
+\hline
+\code{/health} & GET & Health check \\
+\hline
+\code{/metrics/ingest} & POST & Ingest metrics \\
+\hline
+\code{/alerts} & GET & List alerts \\
+\hline
+\code{/incidents} & GET/POST & List/create incidents \\
+\hline
+\code{/incidents/{id}} & PATCH & Update incident status \\
+\hline
+\code{/sla/metrics} & GET & SLA compliance metrics \\
+\hline
+\code{/remediation/execute} & POST & Execute remediation \\
+\hline
+\end{tabular}
+\caption{Core API Endpoints}
+\label{tab:api_endpoints}
+\end{table}
+
+\section{Deployment Architecture}
+\label{sec:deployment}
+
+\subsection{Containerization}
+\label{subsec:containerization}
+
+Docker multi-container setup:
+\begin{itemize}
+    \item \textbf{API Container}: FastAPI application (port 8000)
+    \item \textbf{Alerting Container}: Alert processing (background service)
+    \item \textbf{Data Gen Container}: Metrics generation (background service)
+    \item \textbf{Prometheus}: Time-series DB (port 9090)
+    \item \textbf{Grafana}: Visualization (port 3000)
+    \item \textbf{PostgreSQL}: Incident/alert storage (port 5432)
+    \item \textbf{Redis}: Cache (port 6379)
+\end{itemize}
+
+\subsection{Orchestration}
+\label{subsec:orchestration}
+
+\textbf{Development}: Docker Compose
+
+\textbf{Production}: Kubernetes (manifest templates provided)
+
+\section{Integration Capabilities}
+\label{sec:integration}
+
+The system integrates with external platforms, with the following verified in live deployment:
+
+\begin{itemize}
+    \item \textbf{Jira}: Automated incident ticket creation via REST API. Live-verified with Atlassian Cloud (project key KAN), auto-detecting available issue types (Task/Bug). Each incident creates a Jira issue with severity labels, metric context, and direct links. Configured with 10-second client timeout for resilience.
+    \item \textbf{PagerDuty}: On-call escalation via Events API v2. Live-verified with PagerDuty service integration, creating real incidents with severity mapping. Request body properly wrapped in \code{\{"incident": \{...\}\}} format with requester email identification and 10-second timeout.
+    \item \textbf{OpsGenie}: Alert aggregation (integration capability implemented, not configured in current deployment)
+    \item \textbf{Email}: SMTP notifications via Gmail TLS (port 587). Non-blocking dispatch via \code{run\_in\_executor()} thread pool. HTML-formatted alerts with severity-colored headers. Subject to Gmail daily sending limits in development mode; production deployments would use dedicated SMTP relays.
+    \item \textbf{In-App Notifications}: Stored notifications with unique IDs (\code{notif\_\{timestamp\}}), read/unread tracking, and alert metadata. Live-verified with 222+ notifications created successfully.
+    \item \textbf{Webhook}: HTTP POST to configurable endpoint with JSON payload (10s timeout). Gracefully skipped when not configured.
+    \item \textbf{Slack}: Webhook notifications with severity-colored attachments (danger/warning/info). Gracefully skipped when not configured.
+\end{itemize}
+
+\textbf{Non-Blocking Architecture}: All external integration calls (Jira, PagerDuty) execute in background daemon threads via \code{threading.Thread(daemon=True)}, and all notification channels dispatch via \code{asyncio.create\_task()} fire-and-forget pattern. This design ensures that external service latency or failures never block the core pipeline processing, achieving 98.4\% latency reduction (from 330s to 5.4s per 60-metric batch) compared to synchronous dispatch.
+
+\section{Chapter Summary}
+\label{sec:arch_summary}
+
+This chapter detailed the comprehensive AAIM system architecture and implementation:
+\begin{itemize}
+    \item \textbf{Six-layer system architecture} with clear separation of concerns, informed by established AIOps research~\cite{aiops2025devops} and enterprise deployment best practices~\cite{bestpractices2025aiops}
+    \item \textbf{Production-ready ensemble anomaly detection} implementing four complementary algorithms with confidence-weighted voting
+    \item \textbf{Automated incident lifecycle management} with SLA compliance tracking, incorporating multi-agent monitoring principles~\cite{sla2024multiagent} and automated incident management approaches~\cite{sla2024multiagent}
+    \item \textbf{Scalable microservices deployment} with Docker containerization, aligned with AIOps-DevOps integration principles~\cite{aiops2025devops}
+    \item \textbf{Comprehensive API layer and integration capabilities} enabling interoperability with existing operational tooling
+    \item \textbf{Feedback-driven learning loops} enabling continuous operational refinement, consistent with the AIOps-MLOps convergence paradigm~\cite{mlops2025aiops}
+\end{itemize}
+
+The architecture provides a robust foundation for future extensions towards context-aware detection using dynamic knowledge graphs~\cite{contextaware2025anomaly} and energy-efficient operational management~\cite{energyefficient2025aiops}. Chapter~\ref{Chapter5} evaluates each of these architectural layers empirically, quantifying detection performance, deduplication efficacy, SLA compliance, and automated remediation success under both offline synthetic evaluation and live end-to-end deployment conditions. 

@@ -1,0 +1,254 @@
+% Appendix A: System Configuration and API Specifications
+
+\chapter{System Configuration and API Specifications}
+
+\label{AppendixA}
+
+This appendix provides supplementary technical documentation for the AAIM system, including configuration parameters, API endpoint specifications, and deployment instructions.
+
+\section{System Configuration Parameters}
+\label{sec:config_params}
+
+Table~\ref{tab:config_anomaly} summarizes the configuration parameters for the anomaly detection ensemble.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{|l|l|l|p{5cm}|}
+\hline
+\textbf{Parameter} & \textbf{Algorithm} & \textbf{Value} & \textbf{Description} \\
+\hline
+contamination & Isolation Forest & 0.1 & Expected anomaly proportion \\
+\hline
+n\_estimators & Isolation Forest & 100 & Number of isolation trees \\
+\hline
+eps & DBSCAN & 0.5 & Neighbourhood radius \\
+\hline
+min\_samples & DBSCAN & 5 & Minimum cluster points \\
+\hline
+n\_neighbors & LOF & 20 & Nearest neighbours for LOF \\
+\hline
+encoding\_dim & Autoencoder & [6,4,2,4,6] & Layer dimensions \\
+\hline
+epochs & Autoencoder & 100 & Training epochs \\
+\hline
+batch\_size & Autoencoder & 32 & Mini-batch size \\
+\hline
+learning\_rate & Autoencoder & 0.001 & Adam optimizer LR \\
+\hline
+threshold & Ensemble & 0.85 & Anomaly decision threshold \\
+\hline
+\end{tabular}
+\caption{Anomaly Detection Configuration Parameters}
+\label{tab:config_anomaly}
+\end{table}
+
+\section{Alert Deduplication Configuration}
+\label{sec:config_dedup}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{|l|l|p{6cm}|}
+\hline
+\textbf{Parameter} & \textbf{Value} & \textbf{Description} \\
+\hline
+dedup\_window & 300 seconds & Time window for duplicate suppression \\
+\hline
+cache\_backend & Redis & In-memory key-value store \\
+\hline
+cache\_ttl & 300 seconds & Cache entry expiration \\
+\hline
+hash\_algorithm & SHA-256 & Signature hash function \\
+\hline
+hash\_fields & rule\_id, service, instance, metric & Fields used for signature generation \\
+\hline
+\end{tabular}
+\caption{Alert Deduplication Configuration}
+\label{tab:config_dedup}
+\end{table}
+
+\section{SLA/SLO Configuration}
+\label{sec:config_sla}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Parameter} & \textbf{P1 (Critical)} & \textbf{P2 (High)} & \textbf{P3 (Medium)} \\
+\hline
+TTA Target & 15 min & 30 min & 60 min \\
+\hline
+TTR Target & 120 min & 240 min & 480 min \\
+\hline
+Availability Target & 99.9\% & 99.5\% & 99.0\% \\
+\hline
+Escalation Delay & 10 min & 20 min & 45 min \\
+\hline
+\end{tabular}
+\caption{SLA/SLO Target Configuration by Incident Severity}
+\label{tab:config_sla}
+\end{table}
+
+\section{REST API Endpoint Specifications}
+\label{sec:api_specs}
+
+\subsection{Health Check}
+\begin{verbatim}
+GET /health
+Response: {"status": "healthy", "version": "1.0.0", 
+           "uptime_seconds": 86400}
+\end{verbatim}
+
+\subsection{Metrics Ingestion}
+\begin{verbatim}
+POST /metrics/ingest
+Content-Type: application/json
+Body: {
+  "service": "api-gateway",
+  "instance": "api-gateway-1",
+  "timestamp": "2025-01-15T10:30:00Z",
+  "metrics": {
+    "cpu_usage": 45.2,
+    "memory_usage": 2048.5,
+    "latency_ms": 120.3,
+    "error_rate": 0.02,
+    "request_rate": 500,
+    "disk_io": 75.8
+  }
+}
+Response: {"status": "accepted", "metric_id": "m-12345"}
+\end{verbatim}
+
+\subsection{Alert Retrieval}
+\begin{verbatim}
+GET /alerts?severity=critical&status=open&limit=50
+Response: {
+  "total": 150,
+  "alerts": [
+    {
+      "id": "a-67890",
+      "severity": "critical",
+      "service": "payment-service",
+      "metric": "cpu_usage",
+      "value": 92.5,
+      "threshold": 85.0,
+      "created_at": "2025-01-15T10:32:00Z"
+    }
+  ]
+}
+\end{verbatim}
+
+\subsection{Incident Management}
+\begin{verbatim}
+GET /incidents?status=open&priority=P1
+POST /incidents  (create incident from alert)
+PATCH /incidents/{id}  (update status/assignment)
+Response: {"incident_id": "INC-001", "status": "acknowledged",
+           "tta_minutes": 8.5, "sla_met": true}
+\end{verbatim}
+
+\subsection{SLA Metrics}
+\begin{verbatim}
+GET /sla/metrics?period=7d
+Response: {
+  "period": "7d",
+  "tta_compliance": 0.963,
+  "ttr_compliance": 0.896,
+  "availability": 0.9966,
+  "mttr_minutes": 145.36,
+  "mtbf_hours": 88.11
+}
+\end{verbatim}
+
+\subsection{Remediation Execution}
+\begin{verbatim}
+POST /remediation/execute
+Body: {
+  "incident_id": "INC-001",
+  "action": "restart_service",
+  "target": "payment-service-2",
+  "timeout_seconds": 300
+}
+Response: {"execution_id": "r-11111", "status": "success",
+           "duration_seconds": 45.2}
+\end{verbatim}
+
+\section{Docker Compose Service Configuration}
+\label{sec:docker_config}
+
+The AAIM system deploys as a multi-container application with the following service definitions:
+
+\begin{table}[h]
+\centering
+\begin{tabular}{|l|c|c|l|}
+\hline
+\textbf{Service} & \textbf{Port} & \textbf{Memory} & \textbf{Dependencies} \\
+\hline
+aaim-api & 8000 & 512 MB & PostgreSQL, Redis \\
+\hline
+aaim-alerting & --- & 256 MB & Redis, PostgreSQL \\
+\hline
+aaim-datagen & --- & 256 MB & Prometheus \\
+\hline
+prometheus & 9090 & 512 MB & aaim-datagen \\
+\hline
+grafana & 3000 & 256 MB & Prometheus, PostgreSQL \\
+\hline
+postgresql & 5432 & 512 MB & --- \\
+\hline
+redis & 6379 & 128 MB & --- \\
+\hline
+\end{tabular}
+\caption{Docker Container Specifications}
+\label{tab:docker_config}
+\end{table}
+
+\section{Synthetic Data Generation Parameters}
+\label{sec:datagen_params}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{|l|l|l|}
+\hline
+\textbf{Metric} & \textbf{Distribution} & \textbf{Parameters} \\
+\hline
+CPU Usage & Normal & $\mu=40\%, \sigma=15\%$, clip $[5\%, 95\%]$ \\
+\hline
+Memory Usage & Normal & $\mu=2048$MB, $\sigma=512$MB, clip $[512, 8192]$ \\
+\hline
+Network Latency & Exponential & $\lambda=50$ms \\
+\hline
+Error Rate & Beta & $\alpha=2, \beta=95$, scale $[0\%, 50\%]$ \\
+\hline
+Request Rate & Poisson & $\lambda(t)$, diurnal variation \\
+\hline
+Disk I/O & Normal & $\mu=50\%, \sigma=20\%$, clip $[5\%, 95\%]$ \\
+\hline
+\end{tabular}
+\caption{Statistical Distribution Parameters for Synthetic Data}
+\label{tab:datagen_params}
+\end{table}
+
+\section{Evaluation Metrics Glossary}
+\label{sec:metrics_glossary}
+
+\begin{longtable}{p{4cm}p{10cm}}
+\textbf{ROC-AUC} & Area Under the Receiver Operating Characteristic Curve. Measures the discriminative ability of the classifier across all decision thresholds. Range: [0, 1], with 0.5 indicating random performance and 1.0 indicating perfect discrimination. \\
+\\
+\textbf{Precision} & Proportion of detected anomalies that are true anomalies: $P = \frac{TP}{TP + FP}$. Measures the reliability of anomaly alerts. \\
+\\
+\textbf{Recall (TPR)} & Proportion of true anomalies that are correctly detected: $R = \frac{TP}{TP + FN}$. Measures detection coverage. \\
+\\
+\textbf{F1-Score} & Harmonic mean of precision and recall: $F_1 = 2 \times \frac{P \times R}{P + R}$. Provides a balanced measure when precision-recall trade-off exists. \\
+\\
+\textbf{TTA} & Time to Acknowledge. Duration from incident creation to first human acknowledgment. \\
+\\
+\textbf{TTR} & Time to Resolve. Duration from incident creation to confirmed resolution. \\
+\\
+\textbf{MTTR} & Mean Time to Recover. Average time from failure detection to service restoration. \\
+\\
+\textbf{MTBF} & Mean Time Between Failures. Average time between consecutive system failure events. \\
+\\
+\textbf{SLA} & Service Level Agreement. Contractual commitment specifying minimum service quality. \\
+\\
+\textbf{SLO} & Service Level Objective. Internal target for service performance, typically stricter than SLA. \\
+\end{longtable}

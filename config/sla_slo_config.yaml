@@ -1,0 +1,33 @@
+sla_slo_configuration:
+  default_sla:
+    response_time_minutes: 15
+    resolution_time_hours: 4
+
+  severity_based_sla:
+    info:
+      response_time_minutes: 60
+      resolution_time_hours: 24
+    low:
+      response_time_minutes: 30
+      resolution_time_hours: 12
+    medium:
+      response_time_minutes: 15
+      resolution_time_hours: 4
+    high:
+      response_time_minutes: 5
+      resolution_time_hours: 2
+    critical:
+      response_time_minutes: 1
+      resolution_time_hours: 1
+
+  slo_targets:
+    error_budget_percent: 0.1  # 99.9% uptime
+    monthly_target: 99.9
+    weekly_target: 99.95
+
+  metrics_to_track:
+    - tta  # Time to Acknowledge
+    - ttr  # Time to Resolve
+    - mttr  # Mean Time to Resolve
+    - false_positives
+    - false_negatives

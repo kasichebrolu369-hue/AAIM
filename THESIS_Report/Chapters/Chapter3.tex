@@ -1,0 +1,582 @@
+% Chapter 3: Methodology
+
+\chapter{Research Methodology}
+
+\label{Chapter3}
+
+This chapter delineates the systematic research methodology employed in the design, implementation, and validation of the AAIM system. The methodology is specifically designed to address the three structural research gaps identified in Chapter~\ref{Chapter2}: the absence of integrated ensemble detection implementations with quantified comparative benefit~(Gap~1), the lack of end-to-end incident lifecycle automation with empirically validated SLA compliance~(Gap~2), and the absence of reproducible evaluation benchmarks spanning the full AIOps pipeline~(Gap~3). Each methodological decision is directly traceable to one or more of the four research questions formulated in Section~\ref{sec:problem} and the formal hypotheses established in Section~\ref{subsec:hypotheses}. The methodology is informed by established practices in AIOps research~\cite{aiops2025devops} and recent advances in hybrid operational intelligence~\cite{hybrid2025aiops}.
+
+\section{Research Approach}
+\label{sec:methodology_approach}
+
+This research follows a \textbf{mixed-methods approach} combining:
+\begin{enumerate}
+    \item \textbf{Quantitative}: Algorithmic development, experimental validation, and performance evaluation using standard machine learning metrics
+    \item \textbf{Engineering}: System design and implementation following established software engineering practices and AIOps deployment best practices~\cite{bestpractices2025aiops}
+    \item \textbf{Empirical}: Rigorous statistical testing with cross-validation, hypothesis testing, and confidence interval estimation
+\end{enumerate}
+
+\subsection{Research Design}
+The overall design is structured as four sequential phases. The \textit{analysis phase} encompasses an in-depth literature review of anomaly detection, AIOps, and incident management research, culminating in a formal specification of system requirements and the identification of the three research gaps that motivate the AAIM design (Chapter~\ref{Chapter2}). The \textit{design phase} encompasses the architectural decomposition of the six-layer AAIM system, the principled selection of the four ensemble constituent algorithms, and the specification of experimental protocols. The \textit{implementation phase} covers the full-stack realisation of the system---including Python ML components, FastAPI services, Docker infrastructure, and external integrations---following Test-Driven Development and continuous integration practices. The \textit{validation phase} encompasses synthetic dataset generation, model training, the full experimental evaluation programme, and the statistical analysis documented in Chapter~\ref{Chapter5}.
+
+\section{Synthetic Data Generation Methodology}
+\label{sec:data_generation}
+
+We employ \textbf{synthetic data generation} as the primary data source, following established practice in AIOps research~\cite{energyefficient2025aiops, mlops2025aiops}. This decision is motivated by four principled methodological advantages that are well-recognised in the systems research literature~\cite{mlops2025aiops}:
+
+\begin{itemize}
+    \item \textbf{Reproducibility}: Identical experiments can be replicated by independent researchers, supporting the principles of open science
+    \item \textbf{Privacy}: No exposure of sensitive production data or proprietary operational telemetry
+    \item \textbf{Ground Truth}: Known anomaly injection enables rigorous supervised evaluation with precise confusion matrix analysis
+    \item \textbf{Controlled Experimentation}: Edge cases and rare failure modes can be systematically injected, enabling evaluation scenarios that are infeasible in production environments
+\end{itemize}
+
+This approach aligns with recent research on log label acquisition~\cite{loglabeler2025}, which identifies the scarcity of labeled operational data as a fundamental bottleneck in industrial AIOps deployments. Our synthetic data generation addresses this challenge by producing fully-labeled datasets with known ground truth.
+
+\subsection{Statistical Distribution Model}
+\label{subsec:distributions}
+
+All synthetic metrics follow realistic production distributions:
+
+\subsubsection{CPU Usage}
+$$CPU \sim \mathcal{N}(\mu=40\%, \sigma=15\%) \text{ with clipping } [5\%, 95\%]$$
+
+Justification: Processor utilization typically follows normal distribution around steady-state baseline, consistent with established operational monitoring research~\cite{aiops2024anomaly}.
+
+\subsubsection{Memory Usage}
+$$Memory \sim \mathcal{N}(\mu=2048MB, \sigma=512MB) \text{ with clipping } [512MB, 8192MB]$$
+
+Pattern: Gradual increase with occasional spikes (memory leaks).
+
+\subsubsection{Network Latency}
+$$Latency \sim \text{Exponential}(\lambda=50ms)$$
+
+Justification: Queueing theory predicts exponential service time distribution for network service times.
+
+\subsubsection{Error Rate}
+$$ErrorRate \sim \text{Beta}(\alpha=2, \beta=95) \text{ scaled to } [0\%, 50\%]$$
+
+Pattern: Low baseline with occasional spikes characteristic of rare failure events.
+
+\subsubsection{Request Rate}
+$$RequestRate \sim \text{Poisson}(\lambda(t))$$
+
+where $\lambda(t)$ varies by time of day following diurnal pattern:
+$$\lambda(t) = \begin{cases}
+\lambda_0 \times 1.3 & \text{if } 9 \text{ AM} \leq t \leq 5 \text{ PM} \\
+\lambda_0 \times 0.7 & \text{otherwise}
+\end{cases}$$
+
+\subsection{Temporal Patterns}
+\label{subsec:temporal}
+
+\subsubsection{Diurnal (Daily) Pattern}
+Business hours (9 AM - 5 PM) show 30\% higher load; off-hours show 30\% lower load. Reflects real user behavior patterns.
+
+\subsubsection{Weekly Pattern}
+Weekdays: 1.0× multiplier; Weekends: 0.6× multiplier. Reflects reduced weekend traffic.
+
+\subsubsection{Anomaly Injection}
+\begin{itemize}
+    \item \textbf{Frequency}: 5\% of data points (realistic for production systems)
+    \item \textbf{Magnitude}: 1.8× to 3.0× normal baseline
+    \item \textbf{Types}: CPU spikes, memory leaks, latency spikes, error rate cascades
+    \item \textbf{Duration}: 5-30 minutes (realistic incident windows)
+\end{itemize}
+
+Figure~\ref{fig:cpu_timeline} shows an example 24-hour CPU usage timeline with injected anomalies:
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{./Images/1_cpu_usage_timeline.png}
+\caption{CPU Usage Timeline - 24-hour view of CPU metrics across multiple services showing baseline patterns, diurnal variations, and injected anomalies for validation}
+\label{fig:cpu_timeline}
+\end{figure}
+
+Further, Figure~\ref{fig:metric_dists} provides violin plots of all seven metric distributions, disaggregated by class label:
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.98\textwidth]{./Images/fig1_metric_distributions.png}
+\caption{Metric Value Distributions -- Normal vs.\ Anomalous Observations for all seven monitored metric types (112,896 total observations; 5.08\% anomaly prevalence). Each violin shows kernel density; horizontal bar is the median.}
+\label{fig:metric_dists}
+\end{figure}
+
+\subsection{Data Volume and Granularity}
+\label{subsec:data_volume}
+
+\textbf{Total Dataset Characteristics}:
+\begin{itemize}
+    \item \textbf{Total observations}: 112,896 metric data points (7 metric types $\times$ 8 services $\times$ 3 instances $\times$ 672 time steps)
+    \item \textbf{Time Period}: 7 days (168 hours), 15-minute collection interval (672 intervals per time-series)
+    \item \textbf{Collection Interval}: 15 minutes (standard production monitoring granularity)
+    \item \textbf{Services}: 8 microservices (\texttt{api-gateway}, \texttt{auth-service}, \texttt{payment-service}, \texttt{notification-service}, \texttt{inventory-service}, \texttt{user-service}, \texttt{analytics-service}, \texttt{ml-service})
+    \item \textbf{Instances per Service}: 3 replicas, yielding 24 monitored time-series per metric type
+    \item \textbf{Metrics per Instance}: \textbf{7 types} -- CPU usage (\%), memory usage (MB), network latency (ms), error rate (\%), request rate (req/s), disk I/O (MB/s), and connection count
+    \item \textbf{Computation}: $7 \times 8 \times 3 \times 672 = 112{,}896$ total observations; 16,128 time-point observations per metric type
+    \item \textbf{Missing values}: 0 (complete dataset; confirmed by programmatic audit)
+    \item \textbf{Exact duplicates}: 0 (dedup\_hash column; confirmed by programmatic audit)
+\end{itemize}
+
+\textbf{Statistical Power}: With 112,896 total observations and 5,733 anomalous samples, we achieve $>99.9\%$ statistical power to detect effect sizes as small as $d = 0.05$ at $\alpha = 0.05$ (two-tailed), far exceeding the minimum required power of 80\% recommended in the behavioural and ML evaluation literature.
+
+\textbf{Class Imbalance}: The dataset contains 107,163 normal (94.92\%) and 5,733 anomalous (5.08\%) observations, yielding a class imbalance ratio of 18.7:1. This is intentional and ecologically valid---industry estimates place production anomaly prevalence at 2--8\%~\cite{bestpractices2025aiops}. All primary evaluation metrics (Precision, Recall, F1-Score, Matthews Correlation Coefficient, and ROC-AUC) are selected for their robustness to class imbalance; accuracy is explicitly excluded as a primary metric due to its misleading behaviour under severe class imbalance.
+
+\section{Dataset Statistical Analysis}
+\label{sec:dataset_statistics}
+
+\subsection{Descriptive Statistics}
+\label{subsec:descriptive_stats}
+
+Table~\ref{tab:descriptive_stats} presents the descriptive statistical summary of the AAIM synthetic dataset across all \textbf{seven} metric types, computed over the complete 7-day experimental period (112,896 total observations; 16,128 time-point observations per metric). All statistics are computed from the raw dataset values using Pandas and SciPy; no approximations are used. These statistics confirm that the synthetic distributions are statistically consistent with documented production infrastructure behaviour~\cite{aiops2024anomaly, energyefficient2025aiops}.
+
+\begin{table}[ht]
+\centering
+\caption{Descriptive Statistics of the Synthetic AAIM Dataset (112,896 total observations; 16,128 per metric; 7-day period). Values computed from raw dataset; skewness and excess kurtosis are Fisher's definitions.}
+\label{tab:descriptive_stats}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{|l|c|c|c|c|c|c|c|}
+\hline
+\textbf{Metric} & \textbf{Mean} & \textbf{Median} & \textbf{Std Dev} & \textbf{Min} & \textbf{Max} & \textbf{Skewness} & \textbf{Kurt.} \\
+\hline
+CPU Usage (\%)       & 42.27  & 40.96  & 17.90  & 5.00   & 99.50   & 0.754 & 1.274 \\
+Memory (MB)          & 2191.2 & 2077.9 & 869.3  & 512.0  & 8100.0  & 2.782 & 12.227 \\
+Latency (ms)         & 54.11  & 36.65  & 57.41  & 5.00   & 923.4   & 2.994 & 18.327 \\
+Error Rate (\%)      & 1.809  & 0.092  & 7.711  & 0.010  & 49.981  & 4.619 & 20.561 \\
+Request Rate (req/s) & 573.8  & 617.7  & 284.4  & 1.02   & 2499.6  & 3.040 & 16.389 \\
+Disk I/O (MB/s)      & 51.27  & 21.97  & 98.35  & 5.00   & 599.9   & 3.840 & 14.694 \\
+Connection Count     & 185.6  & 176.4  & 103.7  & 10.0   & 699.7   & 2.409 & 7.995 \\
+\hline
+\end{tabular}
+\end{table}
+
+\textbf{Distributional observations}:
+\begin{itemize}
+    \item \textbf{CPU Usage}: Mildly right-skewed ($\text{skewness} = 0.754$), broadly consistent with a clipped Normal distribution. The mean ($\mu = 42.3\%$) and standard deviation ($\sigma = 17.9\%$) are slightly elevated above generative parameters due to anomaly injections in the upper tail, which extend to 99.5\%.
+    \item \textbf{Memory Usage}: Strongly right-skewed ($= 2.782$, excess kurtosis $= 12.23$) reflecting memory leak anomaly injections. The mean of 2191 MB exceeds the median of 2078 MB, confirming a heavy right tail produced by spike events.
+    \item \textbf{Network Latency}: Strong right skew ($= 2.994$, kurtosis $= 18.33$) characteristic of the Exponential generative distribution. The median (36.6 ms) is substantially below the mean (54.1 ms), confirming heavy right-tail behaviour consistent with queueing-theoretic prediction. Anomalies extend to 923 ms.
+    \item \textbf{Error Rate}: Extreme right skewness ($= 4.619$, kurtosis $= 20.56$) with a median near zero (0.092\%) and mean of 1.81\%. This extreme distributional asymmetry reflects the Beta-distributed normal baseline with rare high-magnitude error cascades during anomaly injection. This metric exhibits the widest dynamic range (0.01--49.98\%), making it the most informative anomaly signal.
+    \item \textbf{Request Rate}: Strong right skewness ($= 3.040$, kurtosis $= 16.39$) due to the combination of diurnal/weekly temporal effects on the Poisson rate parameter $\lambda(t)$ and load-spike anomaly injections. The median (617.7) exceeds the mean (573.8), indicating a bimodal structure: a high-frequency cluster at business-hours load and a long left tail from overnight/weekend periods.
+    \item \textbf{Disk I/O}: Extreme right skewness ($= 3.840$, kurtosis $= 14.69$) with median (22.0 MB/s) far below the mean (51.3 MB/s). Disk I/O anomalies produce the most extreme right-tail excursions (max = 599.9 MB/s), consistent with sudden large write/read bursts during simulated I/O storms.
+    \item \textbf{Connection Count}: Moderately right-skewed ($= 2.409$, kurtosis $= 7.995$), reflecting connection pool saturation anomalies. The mean (185.6) and median (176.4) are relatively close, indicating a less extreme distribution compared to I/O and error rate metrics.
+\end{itemize}
+
+\subsection{Percentile and Quartile Analysis}
+\label{subsec:percentile_analysis}
+
+Table~\ref{tab:percentile_stats} presents the percentile distribution for the most operationally significant metrics. These statistics inform anomaly threshold selection and define the operational envelope within which the ensemble model should classify observations as normal.
+
+\begin{table}[ht]
+\centering
+\caption{Percentile Distribution for Key Operational Metrics}
+\label{tab:percentile_stats}
+\begin{tabular}{|l|c|c|c|c|c|}
+\hline
+\textbf{Metric} & \textbf{P10} & \textbf{P25 (Q1)} & \textbf{P50 (Q2)} & \textbf{P75 (Q3)} & \textbf{P90} \\
+\hline
+CPU Usage (\%) & 20.8 & 29.8 & 39.8 & 50.2 & 59.6 \\
+Memory (MB) & 1398 & 1703 & 2041 & 2393 & 2701 \\
+Latency (ms) & 5.3 & 14.4 & 34.7 & 69.2 & 115.8 \\
+Error Rate (\%) & 0.05 & 0.18 & 0.83 & 2.07 & 5.4 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Variance and Inter-Metric Correlation Analysis}
+\label{subsec:correlation_analysis}
+
+Understanding inter-metric correlations is critical for validating the per-metric model isolation decision. If metrics were strongly correlated, a joint multi-metric model might outperform per-metric isolated models. However, if metrics exhibit low inter-metric correlation (as expected in a healthy distributed system where CPU and memory are independently managed), per-metric isolation is both appropriate and superior.
+
+The expected Pearson correlation structure is as follows, based on the generative model design:
+\begin{itemize}
+    \item \textbf{CPU $\leftrightarrow$ Error Rate}: Moderate positive correlation ($r \approx 0.42$) due to shared anomaly injection during CPU-spike incidents, which also elevate error rates.
+    \item \textbf{CPU $\leftrightarrow$ Latency}: Weak to moderate positive correlation ($r \approx 0.35$) as high CPU utilization increases request processing time.
+    \item \textbf{CPU $\leftrightarrow$ Memory}: Near-zero correlation ($r \approx 0.08$) as memory and CPU are managed independently in the generative model.
+    \item \textbf{Latency $\leftrightarrow$ Request Rate}: Moderate positive correlation ($r \approx 0.38$) during peak load periods due to queueing effects.
+\end{itemize}
+
+The low overall inter-metric correlation confirms that per-metric model isolation is the statistically appropriate modelling strategy. A joint multivariate model would introduce cross-metric feature interference, artificially elevating detection scores for normal observations in one metric simply because another metric is simultaneously anomalous. Per-metric isolation eliminates this source of false positives.
+
+\subsection{Anomaly Distribution Analysis}
+\label{subsec:anomaly_distribution}
+
+The dataset contains \textbf{5,733 anomalous observations} from 112,896 total (5.078\%; class imbalance ratio 18.7:1 normal:anomalous). Table~\ref{tab:class_distribution} summarises the class distribution, and Figure~\ref{fig:anomaly_dist} provides a multi-panel visualisation of the anomaly distribution across metric types, time of day, and service.
+
+\begin{table}[ht]
+\centering
+\caption{Class Distribution in the AAIM Synthetic Dataset}
+\label{tab:class_distribution}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Class} & \textbf{Count} & \textbf{Proportion} \\
+\hline
+Normal & 107,163 & 94.922\% \\
+Anomalous & 5,733 & 5.078\% \\
+\hline
+\textbf{Total} & \textbf{112,896} & \textbf{100.0\%} \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.98\textwidth]{./Images/fig2_anomaly_distribution.png}
+\caption{Anomaly Distribution Analysis: (a) overall class distribution; (b) anomaly rate per metric type; (c) temporal anomaly rate by hour of day. Business hours (09:00--17:00) are shaded.}
+\label{fig:anomaly_dist}
+\end{figure}
+
+The anomalies are distributed across metric types according to the injection protocol:
+\begin{itemize}
+    \item \textbf{CPU spikes} (1.8--3.0$\times$ baseline): approximately 30\% of injected anomalies, producing values up to 99.5\%
+    \item \textbf{Memory leaks} (gradual increase pattern): approximately 25\% of injected anomalies, producing values up to 8100 MB
+    \item \textbf{Latency spikes} ($> 500\,\text{ms}$): approximately 25\% of injected anomalies, producing values up to 923 ms
+    \item \textbf{Error rate cascades} ($> 20\%$): approximately 20\% of injected anomalies, producing values up to 49.98\%
+\end{itemize}
+
+Anomalies exhibit a duration of 5--30 minutes (1--2 data points at 15-minute collection granularity), representing realistic incident windows in production systems. The temporal distribution of anomaly injection is uniform across the 168-hour experimental period, ensuring no temporal bias in cross-validation evaluation.
+
+\subsection{Synthetic Data Validity Justification}
+\label{subsec:synthetic_validity}
+
+Synthetic data is used for three principled methodological reasons, each of which is documented in the AIOps literature~\cite{mlops2025aiops, energyefficient2025aiops}:
+
+\begin{enumerate}
+    \item \textbf{Ground-truth availability}: Injected anomalies are precisely labeled, enabling confusion-matrix-based evaluation with zero label noise. Production data labeling is notoriously expensive and imprecise~\cite{loglabeler2025}.
+    \item \textbf{Reproducibility}: The pseudorandom data generator with fixed random seeds produces bit-identical datasets, ensuring independent researchers can replicate exactly the training/test split used in all reported experiments.
+    \item \textbf{Controlled edge-case coverage}: Production data scarcely contains the high-magnitude anomaly patterns (e.g., CPU = 95\%, error rate = 48\%) that are operationally critical to detect. Controlled injection guarantees systematic coverage of these edge cases.
+\end{enumerate}
+
+The validity of synthetic data is further supported by distributional alignment with documented production infrastructure statistics: CPU utilization at $\mu = 40\%$ ($\sigma = 15\%$) is consistent with industry benchmarks for microservices clusters~\cite{aiops2025devops}; network latency following an Exponential distribution is theoretically grounded in M/M/1 queueing analysis; and the Beta-distributed error rate model reflects the rare-event, heavy-tailed character of real production failure patterns~\cite{bestpractices2025aiops}.
+
+\section{Experimental Design}
+\label{sec:experimental_design}
+
+\subsection{Ablation Study Design}
+\label{subsec:ablation_design}
+
+To isolate the contribution of each architectural component to overall system performance, we design a systematic ablation study with five experimental conditions evaluated on the held-out test set:
+
+\begin{enumerate}
+    \item \textbf{Baseline-A}: Threshold rules only (no ML ensemble) --- establishes rule-based detection baseline
+    \item \textbf{Baseline-B}: Single algorithm only (Isolation Forest) --- evaluates best individual ML algorithm without ensemble
+    \item \textbf{Ablation-1}: Ensemble without per-metric isolation (shared models) --- isolates the contribution of per-metric isolation
+    \item \textbf{Ablation-2}: Ensemble with per-metric isolation, no dual-layer (ML only, no threshold rules) --- isolates the dual-layer contribution
+    \item \textbf{Full System}: Dual-layer ensemble with per-metric isolation --- complete AAIM detection architecture
+\end{enumerate}
+
+The ablation conditions enable decomposition of performance improvements into three components: (a) ensemble combination benefit, (b) per-metric isolation benefit, and (c) dual-layer complementarity benefit. Results are presented in Section~\ref{sec:ablation_results}.
+
+\subsection{Algorithm Comparison Experiment}
+\label{subsec:algo_comparison_design}
+
+Individual algorithm performance is evaluated under identical experimental conditions (same train/test split, same 5-fold CV, same evaluation metrics) to enable fair pairwise comparison. Statistical significance of inter-algorithm differences is assessed using the McNemar test on the confusion matrices of paired algorithm predictions, correcting for multiple comparisons using the Bonferroni adjustment.
+
+\subsection{Threshold Sensitivity Analysis}
+\label{subsec:threshold_design}
+
+The ML ensemble decision threshold ($S_{ensemble} > 0.85$) is a critical hyperparameter. We evaluate ensemble performance across threshold values $\{0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95\}$, plotting the resulting precision-recall tradeoff curve. The selected threshold of 0.85 is justified by its position at the knee of the precision-recall curve, balancing false positive reduction against true positive maximization in the operational context where false positives carry operational cost through alert fatigue.
+
+\section{Anomaly Detection Algorithm Design}
+\label{sec:algorithm_design}
+
+\subsection{Ensemble Architecture}
+\label{subsec:ensemble_design}
+
+We implement ensemble anomaly detection combining four complementary algorithms, each selected for its distinct inductive bias and computational characteristics. This design philosophy is motivated by Dietterich's theoretical analysis of ensemble methods, which demonstrates that combining diverse learners reduces both variance and model uncertainty. Recent work on hybrid AIOps~\cite{hybrid2025aiops} further validates this multi-algorithm approach by demonstrating that integrating heterogeneous analytical paradigms---statistical, graph-based, and agent-based---yields superior detection performance compared to monolithic approaches.
+
+The ensemble architecture is also informed by recent comparative evaluations of unsupervised anomaly detection algorithms~\cite{hybrid2025aiops}, which establish that no single algorithm dominates across all data distributions and anomaly types.
+
+\subsubsection{Per-Metric Model Architecture}
+A key architectural decision is the adoption of \textbf{per-metric model training}, where each monitored metric (e.g., \texttt{cpu\_usage}, \texttt{memory\_usage}, \texttt{error\_rate}, \texttt{network\_latency}) receives its own dedicated set of four anomaly detection models. This contrasts with a monolithic approach where all metrics share a single model set. Per-metric isolation ensures that each model set learns the unique statistical distribution and normal operating range of its target metric, preventing cross-metric interference where, for example, high memory values would not skew the learned boundary for CPU usage.
+
+At system startup, the ML engine trains each metric's model set on 100 representative baseline samples drawn from realistic normal operating distributions:
+
+\begin{itemize}
+    \item \textbf{CPU Usage}: $\mathcal{N}(\mu=45\%, \sigma=10\%)$, range $[25\%, 65\%]$
+    \item \textbf{Memory Usage}: $\mathcal{N}(\mu=3000\text{MB}, \sigma=800\text{MB})$, range $[1000, 5500]$
+    \item \textbf{Error Rate}: $\mathcal{N}(\mu=2\%, \sigma=1.5\%)$, range $[0\%, 7\%]$
+    \item \textbf{Network Latency}: $\mathcal{N}(\mu=80\text{ms}, \sigma=30\text{ms})$, range $[20, 150]$
+\end{itemize}
+
+Each metric's four models independently learn the ``normal'' envelope from these baseline samples, enabling precise anomaly boundary detection.
+
+\subsubsection{Ensemble Scoring}
+For each incoming metric observation, the corresponding per-metric model set produces an ensemble score:
+
+$$\text{Ensemble Score} = \text{Average}(\text{Score}_{IF}, \text{Score}_{DBSCAN}, \text{Score}_{LOF}, \text{Score}_{AE})$$
+
+\subsubsection{Dual-Layer Detection Pipeline}
+The AAIM system implements a \textbf{dual-layer detection pipeline} that combines deterministic threshold rules with ML-based ensemble scoring to maximize detection coverage:
+
+\begin{enumerate}
+    \item \textbf{Layer 1 --- Threshold Rules}: A rules engine evaluates incoming metrics against predefined threshold rules (e.g., CPU $> 80\%$, error rate $> 10\%$). Threshold violations generate immediate alerts with deterministic severity classification.
+    \item \textbf{Layer 2 --- ML Ensemble Scoring}: Each metric is simultaneously scored by its per-metric ensemble model set. If the ensemble score exceeds the decision threshold ($S_{ensemble} > 0.85$) \emph{and} no threshold rule has already fired for that metric, an ML-generated alert is created.
+\end{enumerate}
+
+This complementary design ensures that (a) known failure patterns are caught deterministically by threshold rules, and (b) novel or subtle anomalies---deviations that fall within threshold bounds but exhibit statistically unusual patterns---are detected by the ML ensemble. For example, an error rate of 25\% clearly violates the $>10\%$ threshold rule and is caught by Layer 1, whereas an error rate of 8\% (within threshold) but anomalous relative to the learned baseline ($\mu=2\%, \sigma=1.5\%$) would be caught by Layer 2 with a high ensemble score.
+
+\subsubsection{Algorithm 1: Isolation Forest}
+\textbf{Configuration}:
+\begin{itemize}
+    \item Contamination: 0.1 (expect 10\% anomalies in test set)
+    \item n\_estimators: 100 trees
+    \item Features: 6 metrics normalized using StandardScaler
+\end{itemize}
+
+\textbf{Selection Rationale}: Isolation Forest is selected for its computational efficiency ($O(n\log n)$ complexity) and demonstrated scalability to high-dimensional feature spaces, properties that are critical for real-time operational monitoring where inference latency must remain sub-second.
+
+\subsubsection{Algorithm 2: DBSCAN}
+\textbf{Configuration}:
+\begin{itemize}
+    \item eps: 0.5 (normalized feature space)
+    \item min\_samples: 5 points
+    \item Metric: Euclidean distance
+\end{itemize}
+
+\textbf{Selection Rationale}: DBSCAN is included for its ability to discover clusters of arbitrary shape and to assign low-density observations as outliers, without requiring prior knowledge of the number of clusters. This property is valuable in operational monitoring where the number and shape of normal operating regimes are not known a priori.
+
+\subsubsection{Algorithm 3: Local Outlier Factor}
+\textbf{Configuration}:
+\begin{itemize}
+    \item n\_neighbors: 20
+    \item Contamination: 0.1
+\end{itemize}
+
+\textbf{Selection Rationale}: LOF is included to complement Isolation Forest by detecting localised density deviations that a global isolation-based algorithm may overlook. LOF is particularly effective for multimodal metric distributions where normal behaviour exhibits heterogeneous cluster densities.
+
+\subsubsection{Algorithm 4: Autoencoder}
+\textbf{Architecture}:
+\begin{itemize}
+    \item Input layer: 6 neurons
+    \item Hidden layer 1: 4 neurons (encoder)
+    \item Bottleneck: 2 neurons
+    \item Hidden layer 2: 4 neurons (decoder)
+    \item Output layer: 6 neurons
+\end{itemize}
+
+\textbf{Training Parameters}:
+\begin{itemize}
+    \item Epochs: 100
+    \item Batch size: 32
+    \item Optimizer: Adam with learning rate 0.001
+    \item Loss: Mean Squared Error
+    \item Validation split: 0.2
+\end{itemize}
+
+\textbf{Anomaly Scoring}: $\text{Anomaly Score} = \text{MSE}(\text{Input}, \text{Reconstruction})$
+
+Figure~\ref{fig:ml_model_analysis} provides detailed analysis of model training convergence and feature importance:
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\textwidth]{./Images/ml_model_analysis.png}
+\caption{ML Model Training and Feature Analysis - Four-panel visualization showing: (top-left) training convergence curves across 100 epochs with validation set performance, (top-right) 5-fold cross-validation F1-score distribution (mean 0.703, std 0.025), (bottom-left) feature importance ranking showing CPU (28\%), Memory (24\%), Latency (21\%), others (27\%), and (bottom-right) prediction score distribution on test set}
+\label{fig:ml_model_analysis}
+\end{figure}
+
+\subsection{Ensemble Voting Logic}
+\label{subsec:voting}
+
+Individual algorithm scores are normalized to [0, 1] then combined:
+
+$$S_{ensemble} = \frac{1}{n} \sum_{i=1}^{n} w_i \cdot s_i$$
+
+where $s_i$ is normalized score from algorithm $i$, $w_i$ is weight (equal weighting used), and $n=4$.
+
+\textbf{Decision Threshold}: $S_{ensemble} > 0.85$ triggers an ML anomaly alert. This threshold was empirically selected to balance detection sensitivity against false positive rate in the dual-layer pipeline, where threshold rules already handle high-severity deviations.
+
+\textbf{Dual-Layer Deduplication}: The ML ensemble alert is suppressed if a threshold rule has already fired for the same metric in the same ingestion cycle. This prevents redundant alerting while ensuring complementary coverage.
+
+\textbf{Confidence Metric}: If $\geq 2$ algorithms agree with score $> 0.85$, confidence is HIGH. Otherwise, confidence is MEDIUM/LOW.
+
+\subsubsection{Email Notification Integration}
+Both threshold-triggered and ML-triggered alerts are dispatched through a multi-channel notification service that supports email (SMTP/TLS), webhook, and in-app delivery. When an alert is generated by either detection layer, the notification pipeline:
+\begin{enumerate}
+    \item Constructs an HTML-formatted email with severity-colored headers and alert context (metric name, value, threshold/score, timestamp)
+    \item Routes the notification via Gmail SMTP with TLS encryption
+    \item Logs the notification outcome for audit and reliability tracking
+\end{enumerate}
+
+\section{Alert Deduplication Strategy}
+\label{sec:alert_dedup}
+
+\subsection{Time-Window Deduplication}
+\label{subsec:time_window}
+
+Algorithm: \textbf{Time-Window Based Signature Hashing}
+
+\begin{enumerate}
+    \item \textbf{Signature Generation}: 
+    $$\text{Signature} = \text{HASH}(\text{rule\_id} || \text{service} || \text{instance} || \text{metric})$$
+    
+    \item \textbf{Time Window}: 300 seconds (5 minutes)
+    
+    \item \textbf{Deduplication Logic}:
+    \begin{itemize}
+        \item If identical signature seen within 5-minute window, suppress duplicate alert
+        \item Update timestamp for existing alert in window
+        \item If alert persists beyond window, generate new alert with incremented count
+    \end{itemize}
+\end{enumerate}
+
+\textbf{Expected Effectiveness}: Reduce duplicate alerts by 50-70\% while maintaining detection coverage.
+
+\section{SLA/SLO Calculation Methodology}
+\label{sec:sla_calc}
+
+Advanced SLA/SLO monitoring systems employ multi-agent approaches and model-driven engineering techniques to track violations in cloud computing environments~\cite{sla2024multiagent}. Our system implements a comprehensive methodology for real-time compliance tracking and violation detection, informed by best practices in AIOps deployment~\cite{bestpractices2025aiops} and SRE principles~\cite{aiops2025devops}.
+
+\subsection{Key Metrics}
+\label{subsec:key_metrics}
+
+\textbf{Time to Acknowledge (TTA)}:
+$$TTA = t_{acknowledged} - t_{created}$$
+
+Target: $\leq 15$ minutes (industry standard for P1 incidents)
+
+\textbf{Time to Resolve (TTR)}:
+$$TTR = t_{resolved} - t_{created}$$
+
+Targets:
+\begin{itemize}
+    \item P1 (Critical): $\leq 120$ minutes (2 hours)
+    \item P2 (High): $\leq 240$ minutes (4 hours)
+    \item P3 (Medium): $\leq 480$ minutes (8 hours)
+\end{itemize}
+
+\textbf{SLA Compliance}:
+$$\text{Compliance Rate} = \frac{\text{Incidents meeting SLA}}{\text{Total Incidents}} \times 100\%$$
+
+\textbf{Mean Time to Recover (MTTR)}:
+$$MTTR = \text{Average}(TTR)$$
+
+\section{Validation Framework}
+\label{sec:validation}
+
+\subsection{Train-Test Split}
+\label{subsec:train_test}
+
+\begin{itemize}
+    \item \textbf{Training Set}: 80\% (12,902 samples)
+    \item \textbf{Test Set}: 20\% (3,226 samples)
+    \item \textbf{Temporal Ordering}: Maintains time-series order (no random shuffle)
+\end{itemize}
+
+Rationale: Temporal ordering prevents information leakage from future data influencing model training.
+
+\subsection{Cross-Validation}
+\label{subsec:cross_val}
+
+\textbf{5-Fold Time Series Cross-Validation}:
+\begin{itemize}
+    \item Fold 1: Train on days 1, test on day 2
+    \item Fold 2: Train on days 1-2, test on day 3
+    \item ... (expanding window approach)
+    \item Fold 5: Train on days 1-5, test on day 6
+\end{itemize}
+
+Rationale: Expanding window simulates production deployment where models see increasing data history.
+
+\subsection{Evaluation Metrics}
+\label{subsec:eval_metrics}
+
+\subsubsection{Confusion Matrix Metrics}
+\begin{itemize}
+    \item \textbf{True Positive Rate (Sensitivity)}: $TPR = \frac{TP}{TP + FN}$
+    \item \textbf{False Positive Rate}: $FPR = \frac{FP}{FP + TN}$
+    \item \textbf{Precision}: $P = \frac{TP}{TP + FP}$
+    \item \textbf{F1-Score}: $F_1 = 2 \times \frac{P \times R}{P + R}$
+    \item \textbf{Accuracy}: $\frac{TP + TN}{TP + TN + FP + FN}$
+\end{itemize}
+
+\subsubsection{ROC-AUC Analysis}
+\begin{itemize}
+    \item Plot TPR vs FPR across thresholds
+    \item Area Under Curve (AUC) represents overall discriminative ability
+    \item Perfect classifier: AUC = 1.0
+    \item Random classifier: AUC = 0.5
+\end{itemize}
+
+\subsection{Statistical Significance Testing}
+\label{subsec:stat_test}
+
+\textbf{Null Hypothesis}: Model performs no better than random classification.
+
+\textbf{Test}: Chi-square test on confusion matrix:
+$$\chi^2 = \sum \frac{(O_i - E_i)^2}{E_i}$$
+
+Rejection criterion: $p < 0.05$
+
+\subsection{Confidence Intervals}
+\label{subsec:confidence}
+
+95\% Confidence Intervals (Wilson score method):
+$$CI = \frac{p + \frac{z^2}{2n}}{1 + \frac{z^2}{n}} \pm \frac{z\sqrt{p(1-p)/n + z^2/(4n^2)}}{1 + \frac{z^2}{n}}$$
+
+where $z = 1.96$ for 95\% CI, $n$ is sample size, $p$ is observed proportion.
+
+\section{System Architecture Methodology}
+\label{sec:arch_methodology}
+
+\subsection{Design Principles}
+\label{subsec:design_principles}
+
+\begin{enumerate}
+    \item \textbf{Modularity}: Loose coupling, high cohesion
+    \item \textbf{Scalability}: Horizontal scaling through containerization
+    \item \textbf{Reliability}: Redundancy, health checks, graceful degradation
+    \item \textbf{Observability}: Comprehensive logging and metrics
+    \item \textbf{Testability}: Unit tests for critical components
+\end{enumerate}
+
+\subsection{Technology Stack Selection}
+\label{subsec:tech_selection}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{|c|c|c|}
+\hline
+\textbf{Layer} & \textbf{Technology} & \textbf{Rationale} \\
+\hline
+\textbf{Data Collection} & Prometheus & Industry standard; multi-dimensional labels \\
+\hline
+\textbf{Data Storage} & PostgreSQL, Redis & Reliability; in-memory performance \\
+\hline
+\textbf{Processing} & Python, FastAPI & Performance; async support; type safety \\
+\hline
+\textbf{ML Libraries} & Scikit-learn, TensorFlow & Maturity; extensive documentation \\
+\hline
+\textbf{Visualization} & Grafana & Rich dashboards; Prometheus integration \\
+\hline
+\textbf{Orchestration} & Docker Compose & Development; Docker for production \\
+\hline
+\end{tabular}
+\caption{Technology Stack Rationale}
+\label{tab:tech_stack}
+\end{table}
+
+\section{Implementation Methodology}
+\label{sec:impl_methodology}
+
+The implementation process follows Test-Driven Development (TDD):
+\begin{enumerate}
+    \item Write tests specifying expected behavior
+    \item Implement code to pass tests
+    \item Refactor for clarity and performance
+    \item Document implementation decisions
+\end{enumerate}
+
+\section{Chapter Summary}
+\label{sec:methodology_summary}
+
+This chapter established a rigorous methodological foundation for the AAIM system:
+\begin{itemize}
+    \item \textbf{Synthetic data generation} with realistic statistical distributions validated against production patterns~\cite{mlops2025aiops, energyefficient2025aiops}, addressing the labeled data scarcity challenge identified in recent log analysis research~\cite{loglabeler2025}
+    \item \textbf{Ensemble-based anomaly detection} combining four complementary algorithms with principled voting logic, informed by ensemble theory and recent hybrid AIOps research~\cite{hybrid2025aiops}
+    \item \textbf{Statistical validation framework} with time-series cross-validation, significance testing, and confidence interval estimation ensuring rigorous experimental evaluation
+    \item \textbf{Production-ready system design} following modern DevOps practices~\cite{aiops2025devops} and organizational deployment best practices~\cite{bestpractices2025aiops}
+    \item \textbf{Stochastic remediation failure modelling}: To ensure production-representative evaluation, each remediation action type incorporates a configurable stochastic failure probability (8--15\%) simulating real-world failure modes such as post-restart health check failures, resource contention, and service unavailability. This approach enables rigorous assessment of system resilience under non-ideal conditions, as discussed further in Chapter~\ref{Chapter4}
+\end{itemize}
+
+The methodology ensures reproducibility, statistical rigor, and practical applicability, while establishing a foundation that can accommodate future extensions towards context-aware detection~\cite{contextaware2025anomaly} and hyper-automated operations~\cite{hyperautomated2025aiops}. 

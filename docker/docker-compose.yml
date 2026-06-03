@@ -1,0 +1,218 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: aaim_user
+      POSTGRES_PASSWORD: secure_password
+      POSTGRES_DB: aaim_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aaim_user -d aaim_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Elasticsearch (Optional - commented out due to image availability issues)
+  # Uncomment if you have Elasticsearch/Kibana access or Docker Desktop Pro
+  # elasticsearch:
+  #   image: docker.elastic.co/elasticsearch/elasticsearch:8.10.0
+  #   environment:
+  #     - discovery.type=single-node
+  #     - xpack.security.enabled=false
+  #     - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+  #   ports:
+  #     - "9200:9200"
+  #   volumes:
+  #     - elasticsearch_data:/usr/share/elasticsearch/data
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "curl -s http://localhost:9200/ | grep -q 'version'"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
+  #
+  # # Logstash (Optional)
+  # logstash:
+  #   image: docker.elastic.co/logstash/logstash:8.10.0
+  #   volumes:
+  #     - ./config/logstash.conf:/usr/share/logstash/pipeline/logstash.conf
+  #     - /tmp:/tmp
+  #   environment:
+  #     - "LS_JAVA_OPTS=-Xmx256m -Xms256m"
+  #   ports:
+  #     - "5000:5000"
+  #   depends_on:
+  #     - elasticsearch
+  #   command: logstash -f /usr/share/logstash/pipeline/logstash.conf
+  #
+  # # Kibana (Optional)
+  # kibana:
+  #   image: docker.elastic.co/kibana/kibana:8.10.0
+  #   environment:
+  #     ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+  #     ELASTICSEARCH_USERNAME: elastic
+  #     ELASTICSEARCH_PASSWORD: elastic
+  #   ports:
+  #     - "5601:5601"
+  #   depends_on:
+  #     - elasticsearch
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "curl -s http://localhost:5601/api/status | grep -q 'ok'"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
+
+  # Prometheus - Metrics Collection
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - prometheus_data:/prometheus
+      - ../prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    ports:
+      - "9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Grafana
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_USER: admin
+      GF_INSTALL_PLUGINS: grafana-piechart-panel
+      GF_SMTP_ENABLED: "true"
+      GF_SMTP_HOST: "smtp.gmail.com:587"
+      GF_SMTP_USER: "smartbasavayya@gmail.com"
+      GF_SMTP_PASSWORD: "azuqbmhyhoqazdsz"
+      GF_SMTP_FROM_ADDRESS: "smartbasavayya@gmail.com"
+      GF_SMTP_FROM_NAME: "AAIM Alerts"
+      GF_SMTP_SKIP_VERIFY: "false"
+      GF_ALERTING_ENABLED: "true"
+      GF_UNIFIED_ALERTING_ENABLED: "true"
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./config/provisioning/datasources:/etc/grafana/provisioning/datasources
+      - ./config/provisioning/dashboards:/etc/grafana/provisioning/dashboards
+      - ./config/provisioning/alerting:/etc/grafana/provisioning/alerting
+    depends_on:
+      - prometheus
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:3000/api/health | grep -q 'ok'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Synthetic Data Generator
+  data-generator:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.data_gen
+    environment:
+      - SYNTHETIC_DATA_GENERATION_INTERVAL=60
+      - NUM_SERVICES=5
+      - NUM_INSTANCES_PER_SERVICE=3
+      - METRICS_PORT=8001
+      - LOG_LEVEL=INFO
+    ports:
+      - "8001:8001"
+    command: python -m src.data_generation.metrics_generator
+
+  # Alerting Engine
+  alerting-engine:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.alerting
+    environment:
+      - LOG_LEVEL=INFO
+      - PROMETHEUS_HOST=prometheus
+      - PROMETHEUS_PORT=9090
+      - API_HOST=api
+      - API_PORT=8000
+      - POLL_INTERVAL=60
+    volumes:
+      - ../src:/app/src
+    depends_on:
+      - redis
+      - api
+      - data-generator
+    command: python -m src.alerting.alerting_service
+
+  # AAIM API Server
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    environment:
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+      - API_WORKERS=4
+      - DEBUG=false
+      - LOG_LEVEL=INFO
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=aaim_user
+      - DB_PASSWORD=secure_password
+      - DB_NAME=aaim_db
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - ELASTICSEARCH_HOST=elasticsearch
+      - ELASTICSEARCH_PORT=9200
+      - PROMETHEUS_HOST=prometheus
+      - PROMETHEUS_PORT=9090
+      - GMAIL_ADDRESS=${GMAIL_ADDRESS:-smartbasavayya@gmail.com}
+      - GMAIL_APP_PASSWORD=${GMAIL_APP_PASSWORD:-}
+      - SMTP_SERVER=smtp.gmail.com
+      - SMTP_PORT=587
+      - SMTP_USER=smartbasavayya@gmail.com
+      - SMTP_PASSWORD=xtfitlkhasxcknab
+      - FROM_EMAIL=smartbasavayya@gmail.com
+      - ALERT_EMAIL_RECIPIENTS=kasichebrolu369@gmail.com
+      - ALERT_NOTIFICATION_ENABLED=true
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../src:/app/src
+    depends_on:
+      - postgres
+      - redis
+      - data-generator
+    command: uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
+
+volumes:
+  postgres_data:
+  redis_data:
+  elasticsearch_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  default:
+    name: aaim-network
+    driver: bridge

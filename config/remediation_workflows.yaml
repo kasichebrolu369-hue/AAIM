@@ -1,0 +1,38 @@
+remediation_workflows:
+  cpu_high:
+    rule_id: cpu_high
+    actions:
+      - action: investigate_load
+        timeout: 300
+      - action: scale_up_resources
+        timeout: 600
+        params:
+          replicas: 3
+
+  memory_high:
+    rule_id: memory_high
+    actions:
+      - action: restart_service
+        timeout: 300
+
+  error_rate_high:
+    rule_id: error_rate_high
+    actions:
+      - action: check_logs
+        timeout: 300
+      - action: check_dependencies
+        timeout: 300
+
+  latency_high:
+    rule_id: latency_high
+    actions:
+      - action: check_network
+        timeout: 300
+      - action: clear_cache
+        timeout: 300
+
+  memory_leak:
+    rule_id: memory_leak
+    actions:
+      - action: restart_service
+        timeout: 600

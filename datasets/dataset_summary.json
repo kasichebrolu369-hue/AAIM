@@ -1,0 +1,29 @@
+{
+  "generated_at": "2026-03-10T13:33:33.341964",
+  "seed": 42,
+  "duration_days": 7,
+  "collection_interval_min": 15,
+  "num_services": 8,
+  "num_instances": 3,
+  "metric_types": [
+    "cpu_usage",
+    "memory_usage",
+    "latency",
+    "error_rate",
+    "request_rate",
+    "disk_io",
+    "connection_count"
+  ],
+  "anomaly_prevalence": 0.05,
+  "total_metric_points": 112896,
+  "total_alerts": 1484,
+  "total_incidents": 1484,
+  "anomaly_count": 5733,
+  "anomaly_rate_pct": 5.08,
+  "files": {
+    "metrics": "aaim_metrics_dataset.csv",
+    "alerts": "aaim_alerts_dataset.csv",
+    "incidents": "aaim_incidents_dataset.csv",
+    "ml_scores": "aaim_ml_scores_dataset.csv"
+  }
+}

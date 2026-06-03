@@ -1,0 +1,50 @@
+rules:
+  # CPU Threshold Rule
+  - id: cpu_high
+    name: High CPU Usage
+    type: threshold
+    metric: cpu_usage_percent
+    threshold: 80
+    operator: ">"
+    severity: CRITICAL
+    enabled: true
+
+  # Memory Threshold Rule
+  - id: memory_high
+    name: High Memory Usage
+    type: threshold
+    metric: memory_usage_mb
+    threshold: 7000
+    operator: ">"
+    severity: WARNING
+    enabled: true
+
+  # Error Rate Rule
+  - id: error_rate_high
+    name: High Error Rate
+    type: threshold
+    metric: error_rate_percent
+    threshold: 10
+    operator: ">"
+    severity: CRITICAL
+    enabled: true
+
+  # Network Latency Rule
+  - id: latency_high
+    name: High Network Latency
+    type: threshold
+    metric: network_latency_ms
+    threshold: 800
+    operator: ">"
+    severity: WARNING
+    enabled: true
+
+  # Disk I/O Rule
+  - id: disk_io_high
+    name: High Disk I/O
+    type: threshold
+    metric: disk_io_mbps
+    threshold: 450
+    operator: ">"
+    severity: WARNING
+    enabled: true
